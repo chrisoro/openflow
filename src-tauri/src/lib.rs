@@ -124,6 +124,72 @@ fn show_main_window(app: &AppHandle) {
     );
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SecondInstanceAction {
+    ShowSettings,
+    ToggleTranscription,
+    TogglePostProcess,
+    Cancel,
+}
+
+/// Classify arguments forwarded by the single-instance plugin.
+///
+/// Keep the precedence identical to the callback's historical `if`/`else if`
+/// chain: a plain second launch shows Settings, while remote-control flags are
+/// handled in the order transcription, post-processing, then cancellation.
+fn classify_second_instance_args(args: &[String]) -> SecondInstanceAction {
+    if args.iter().any(|arg| arg == "--toggle-transcription") {
+        SecondInstanceAction::ToggleTranscription
+    } else if args.iter().any(|arg| arg == "--toggle-post-process") {
+        SecondInstanceAction::TogglePostProcess
+    } else if args.iter().any(|arg| arg == "--cancel") {
+        SecondInstanceAction::Cancel
+    } else {
+        SecondInstanceAction::ShowSettings
+    }
+}
+
+trait SecondInstanceTarget {
+    fn show_settings(&mut self);
+    fn send_transcription_input(&mut self, binding_id: &str, source: &str);
+    fn cancel_current_operation(&mut self);
+}
+
+fn dispatch_second_instance_args<T: SecondInstanceTarget>(target: &mut T, args: &[String]) {
+    match classify_second_instance_args(args) {
+        SecondInstanceAction::ToggleTranscription => {
+            target.send_transcription_input("transcribe", "CLI");
+        }
+        SecondInstanceAction::TogglePostProcess => {
+            target.send_transcription_input("transcribe_with_post_process", "CLI");
+        }
+        SecondInstanceAction::Cancel => {
+            target.cancel_current_operation();
+        }
+        SecondInstanceAction::ShowSettings => {
+            target.show_settings();
+        }
+    }
+}
+
+struct TauriSecondInstanceTarget<'a> {
+    app: &'a AppHandle,
+}
+
+impl SecondInstanceTarget for TauriSecondInstanceTarget<'_> {
+    fn show_settings(&mut self) {
+        show_main_window(self.app);
+    }
+
+    fn send_transcription_input(&mut self, binding_id: &str, source: &str) {
+        signal_handle::send_transcription_input(self.app, binding_id, source);
+    }
+
+    fn cancel_current_operation(&mut self) {
+        crate::utils::cancel_current_operation(self.app);
+    }
+}
+
 fn should_show_settings_on_startup(
     should_force_show: bool,
     should_hide: bool,
@@ -803,15 +869,8 @@ pub fn run(cli_args: CliArgs) {
     // instance instead.
     if !headless_mode {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if args.iter().any(|a| a == "--toggle-transcription") {
-                signal_handle::send_transcription_input(app, "transcribe", "CLI");
-            } else if args.iter().any(|a| a == "--toggle-post-process") {
-                signal_handle::send_transcription_input(app, "transcribe_with_post_process", "CLI");
-            } else if args.iter().any(|a| a == "--cancel") {
-                crate::utils::cancel_current_operation(app);
-            } else {
-                show_main_window(app);
-            }
+            let mut target = TauriSecondInstanceTarget { app };
+            dispatch_second_instance_args(&mut target, &args);
         }));
     }
 
@@ -1033,7 +1092,114 @@ pub fn run(cli_args: CliArgs) {
 
 #[cfg(test)]
 mod tests {
-    use super::should_show_settings_on_startup;
+    use super::{
+        dispatch_second_instance_args, should_show_settings_on_startup, SecondInstanceTarget,
+    };
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum RecordedCall {
+        ShowSettings,
+        SendTranscriptionInput { binding_id: String, source: String },
+        Cancel,
+    }
+
+    #[derive(Default)]
+    struct RecordingTarget {
+        calls: Vec<RecordedCall>,
+    }
+
+    impl SecondInstanceTarget for RecordingTarget {
+        fn show_settings(&mut self) {
+            self.calls.push(RecordedCall::ShowSettings);
+        }
+
+        fn send_transcription_input(&mut self, binding_id: &str, source: &str) {
+            self.calls.push(RecordedCall::SendTranscriptionInput {
+                binding_id: binding_id.to_string(),
+                source: source.to_string(),
+            });
+        }
+
+        fn cancel_current_operation(&mut self) {
+            self.calls.push(RecordedCall::Cancel);
+        }
+    }
+
+    #[test]
+    fn ordinary_second_instance_activation_dispatches_to_settings() {
+        let mut target = RecordingTarget::default();
+
+        dispatch_second_instance_args(&mut target, &args(&["openflow"]));
+
+        assert_eq!(target.calls, vec![RecordedCall::ShowSettings]);
+    }
+
+    #[test]
+    fn second_instance_remote_controls_dispatch_to_their_existing_actions() {
+        let cases = [
+            (
+                "--toggle-transcription",
+                RecordedCall::SendTranscriptionInput {
+                    binding_id: "transcribe".to_string(),
+                    source: "CLI".to_string(),
+                },
+            ),
+            (
+                "--toggle-post-process",
+                RecordedCall::SendTranscriptionInput {
+                    binding_id: "transcribe_with_post_process".to_string(),
+                    source: "CLI".to_string(),
+                },
+            ),
+            ("--cancel", RecordedCall::Cancel),
+        ];
+
+        for (flag, expected_call) in cases {
+            let mut target = RecordingTarget::default();
+
+            dispatch_second_instance_args(&mut target, &args(&["openflow", flag]));
+
+            assert_eq!(target.calls, vec![expected_call]);
+        }
+    }
+
+    #[test]
+    fn second_instance_dispatch_preserves_remote_control_precedence() {
+        let cases = [
+            (
+                &[
+                    "openflow",
+                    "--cancel",
+                    "--toggle-post-process",
+                    "--toggle-transcription",
+                ][..],
+                RecordedCall::SendTranscriptionInput {
+                    binding_id: "transcribe".to_string(),
+                    source: "CLI".to_string(),
+                },
+            ),
+            (
+                &["openflow", "--cancel", "--toggle-post-process"][..],
+                RecordedCall::SendTranscriptionInput {
+                    binding_id: "transcribe_with_post_process".to_string(),
+                    source: "CLI".to_string(),
+                },
+            ),
+            (&["openflow", "--cancel"][..], RecordedCall::Cancel),
+        ];
+
+        for (values, expected_call) in cases {
+            let mut target = RecordingTarget::default();
+
+            dispatch_second_instance_args(&mut target, &args(values));
+
+            assert_eq!(target.calls, vec![expected_call]);
+        }
+    }
 
     #[test]
     fn startup_shows_settings_when_presence_has_no_safe_reopening_affordance() {

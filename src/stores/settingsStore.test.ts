@@ -25,6 +25,7 @@ describe("desktop presence store updates", () => {
     commands.getAppSettings = defaultGet;
     useSettingsStore.setState({
       settings: makeSettings(true, false),
+      defaultSettings: makeSettings(true, true),
       desktopPresenceError: null,
       isUpdating: {},
     });
@@ -95,6 +96,57 @@ describe("desktop presence store updates", () => {
       .updateDesktopPresenceSetting("show_in_dock", true);
 
     expect(useSettingsStore.getState().desktopPresenceError).toEqual(null);
+  });
+
+  test("resets the menu bar preference to its enabled default through the pair command", async () => {
+    resetTestState();
+    useSettingsStore.setState({ settings: makeSettings(false, true) });
+    const calls: Array<[boolean, boolean]> = [];
+    commands.changeDesktopPresenceSettings = async (showMenuBar, showDock) => {
+      calls.push([showMenuBar, showDock]);
+      return { status: "ok", data: null };
+    };
+
+    await useSettingsStore.getState().resetSetting("show_tray_icon");
+
+    expect(calls).toEqual([[true, true]]);
+    expect(useSettingsStore.getState().settings?.show_tray_icon).toEqual(true);
+    expect(useSettingsStore.getState().settings?.show_in_dock).toEqual(true);
+  });
+
+  test("resets the Dock preference to its enabled default through the pair command", async () => {
+    resetTestState();
+    const calls: Array<[boolean, boolean]> = [];
+    commands.changeDesktopPresenceSettings = async (showMenuBar, showDock) => {
+      calls.push([showMenuBar, showDock]);
+      return { status: "ok", data: null };
+    };
+
+    await useSettingsStore.getState().resetSetting("show_in_dock");
+
+    expect(calls).toEqual([[true, true]]);
+    expect(useSettingsStore.getState().settings?.show_tray_icon).toEqual(true);
+    expect(useSettingsStore.getState().settings?.show_in_dock).toEqual(true);
+  });
+
+  test("restoring both presence defaults results in both reopening affordances", async () => {
+    resetTestState();
+    useSettingsStore.setState({ settings: makeSettings(true, false) });
+    const calls: Array<[boolean, boolean]> = [];
+    commands.changeDesktopPresenceSettings = async (showMenuBar, showDock) => {
+      calls.push([showMenuBar, showDock]);
+      return { status: "ok", data: null };
+    };
+
+    await useSettingsStore.getState().resetSetting("show_tray_icon");
+    await useSettingsStore.getState().resetSetting("show_in_dock");
+
+    expect(calls).toEqual([
+      [true, false],
+      [true, true],
+    ]);
+    expect(useSettingsStore.getState().settings?.show_tray_icon).toEqual(true);
+    expect(useSettingsStore.getState().settings?.show_in_dock).toEqual(true);
   });
 
   test("serializes rapid pair updates in requested order", async () => {

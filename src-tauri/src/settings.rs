@@ -1959,10 +1959,28 @@ mod tests {
     }
 
     #[test]
-    fn invalid_desktop_presence_is_repaired_by_enabling_dock() {
-        let mut settings = get_default_settings();
-        settings.show_tray_icon = false;
-        settings.show_in_dock = false;
+    fn desktop_presence_preferences_round_trip_for_every_valid_pair() {
+        for (show_menu_bar, show_dock) in [(true, true), (true, false), (false, true)] {
+            let mut settings = get_default_settings();
+            settings.show_tray_icon = show_menu_bar;
+            settings.show_in_dock = show_dock;
+
+            let serialized = serde_json::to_value(&settings).unwrap();
+            let restored: AppSettings = serde_json::from_value(serialized).unwrap();
+
+            assert_eq!(restored.show_tray_icon, show_menu_bar);
+            assert_eq!(restored.show_in_dock, show_dock);
+        }
+    }
+
+    #[test]
+    fn invalid_stored_desktop_presence_pair_is_repaired_by_enabling_dock() {
+        let mut raw = serde_json::to_value(get_default_settings()).unwrap();
+        let object = raw.as_object_mut().unwrap();
+        object.insert("show_tray_icon".to_string(), serde_json::json!(false));
+        object.insert("show_in_dock".to_string(), serde_json::json!(false));
+
+        let mut settings: AppSettings = serde_json::from_value(raw).unwrap();
 
         assert!(repair_invalid_desktop_presence(&mut settings));
         assert!(!settings.show_tray_icon);
