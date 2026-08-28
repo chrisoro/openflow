@@ -329,6 +329,18 @@
         "label": "Pokaż ikonę w zasobniku",
         "description": "Wyświetlaj ikonę OpenFlow w zasobniku systemowym."
       },
+      "showMenuBar": {
+        "label": "Pokaż ikonę na pasku menu",
+        "description": "Zachowaj dostęp do OpenFlow z paska menu macOS."
+      },
+      "showInDock": {
+        "label": "Pokaż w Docku",
+        "description": "Pokaż OpenFlow w Docku i przełączniku aplikacji."
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow musi pozostać dostępny z paska menu lub Docka. Najpierw włącz drugą opcję.",
+        "operationError": "Nie można zaktualizować obecności na pulpicie: {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

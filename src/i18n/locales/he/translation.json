@@ -329,6 +329,18 @@
         "label": "הצג אייקון במגש",
         "description": "הצג את האייקון של OpenFlow במגש המערכת."
       },
+      "showMenuBar": {
+        "label": "הצג סמל בשורת התפריטים",
+        "description": "השאר את OpenFlow זמין משורת התפריטים של macOS."
+      },
+      "showInDock": {
+        "label": "הצג ב‑Dock",
+        "description": "הצג את OpenFlow ב‑Dock ובמחליף היישומים."
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow חייב להישאר זמין משורת התפריטים או מה‑Dock. יש להפעיל תחילה את האפשרות האחרת.",
+        "operationError": "לא ניתן לעדכן את נוכחות היישום בשולחן העבודה: {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

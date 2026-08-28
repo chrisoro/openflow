@@ -647,6 +647,7 @@ pub fn run(cli_args: CliArgs) {
             shortcut::change_keyboard_implementation_setting,
             shortcut::get_keyboard_implementation,
             shortcut::change_show_tray_icon_setting,
+            shortcut::change_show_in_dock_setting,
             shortcut::change_transcribe_accelerator_setting,
             shortcut::change_ort_accelerator_setting,
             shortcut::change_transcribe_gpu_device,
@@ -1002,8 +1003,14 @@ pub fn run(cli_args: CliArgs) {
             let should_hide = settings.start_hidden || cli_args.start_hidden;
             let should_force_show = should_force_show_permissions_window(&app_handle);
 
-            // If start_hidden but tray is disabled, we must show the window
-            // anyway. Without a tray icon, the dock is the only way back in.
+            // A hidden launch remains valid while a persistent menu-bar or Dock
+            // affordance is available. On macOS, --no-tray contributes a
+            // runtime-only Dock fallback.
+            #[cfg(target_os = "macos")]
+            let tray_available = (settings.show_tray_icon && !cli_args.no_tray)
+                || settings.show_in_dock
+                || cli_args.no_tray;
+            #[cfg(not(target_os = "macos"))]
             let tray_available = settings.show_tray_icon && !cli_args.no_tray;
 
             #[cfg(target_os = "macos")]
@@ -1011,6 +1018,7 @@ pub fn run(cli_args: CliArgs) {
                 &app_handle,
                 desktop_presence::PresenceIntent::Startup(desktop_presence::StartupIntent {
                     show_menu_bar: settings.show_tray_icon,
+                    show_dock: settings.show_in_dock,
                     start_hidden: should_hide,
                     force_show: should_force_show,
                     no_tray: cli_args.no_tray,

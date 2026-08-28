@@ -329,6 +329,18 @@
         "label": "顯示系統匣圖示",
         "description": "在系統匣中顯示 OpenFlow 圖示"
       },
+      "showMenuBar": {
+        "label": "顯示選單列圖示",
+        "description": "讓 OpenFlow 可從 macOS 選單列使用。"
+      },
+      "showInDock": {
+        "label": "顯示於 Dock",
+        "description": "在 Dock 和 App 切換器中顯示 OpenFlow。"
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow 必須至少能從選單列或 Dock 使用。請先開啟另一個選項。",
+        "operationError": "無法更新桌面顯示狀態：{{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

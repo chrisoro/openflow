@@ -308,6 +308,18 @@
         "label": "إظهار أيقونة شريط النظام",
         "description": ".عرض أيقونة OpenFlow في شريط النظام"
       },
+      "showMenuBar": {
+        "label": "إظهار أيقونة شريط القوائم",
+        "description": "إبقاء OpenFlow متاحًا من شريط قوائم macOS."
+      },
+      "showInDock": {
+        "label": "إظهار في Dock",
+        "description": "إظهار OpenFlow في Dock ومبدّل التطبيقات."
+      },
+      "desktopPresence": {
+        "invalidCombination": "يجب أن يظل OpenFlow متاحًا من شريط القوائم أو Dock. فعّل الخيار الآخر أولًا.",
+        "operationError": "تعذّر تحديث الظهور على سطح المكتب: {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

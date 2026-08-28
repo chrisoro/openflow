@@ -329,6 +329,18 @@
         "label": "Mostrar Icono de Bandeja",
         "description": "Mostrar el icono de OpenFlow en la bandeja del sistema."
       },
+      "showMenuBar": {
+        "label": "Mostrar icono de la barra de menús",
+        "description": "Mantener OpenFlow disponible desde la barra de menús de macOS."
+      },
+      "showInDock": {
+        "label": "Mostrar en el Dock",
+        "description": "Mostrar OpenFlow en el Dock y en el selector de aplicaciones."
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow debe seguir disponible desde la barra de menús o el Dock. Activa primero la otra opción.",
+        "operationError": "No se pudo actualizar la presencia en el escritorio: {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

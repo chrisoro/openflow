@@ -9,6 +9,8 @@ use tauri_plugin_store::StoreExt;
 
 pub const APPLE_INTELLIGENCE_PROVIDER_ID: &str = "apple_intelligence";
 pub const APPLE_INTELLIGENCE_DEFAULT_MODEL_ID: &str = "Apple Intelligence";
+pub const INVALID_DESKTOP_PRESENCE_ERROR: &str =
+    "OpenFlow must remain available from either the menu bar or Dock. Turn on the other option first.";
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
 #[serde(rename_all = "lowercase")]
@@ -852,6 +854,10 @@ pub struct AppSettings {
     pub keyboard_implementation: KeyboardImplementation,
     #[serde(default = "default_show_tray_icon")]
     pub show_tray_icon: bool,
+    /// On macOS, keep OpenFlow visible in the Dock and app switcher. The
+    /// defaulted field preserves menu-bar-only compatibility with older stores.
+    #[serde(default = "default_true")]
+    pub show_in_dock: bool,
     #[serde(default = "default_paste_delay_ms")]
     pub paste_delay_ms: u64,
     #[serde(default = "default_typing_tool")]
@@ -1578,6 +1584,7 @@ pub fn get_default_settings() -> AppSettings {
         lazy_stream_close: false,
         keyboard_implementation: KeyboardImplementation::default(),
         show_tray_icon: default_show_tray_icon(),
+        show_in_dock: default_true(),
         paste_delay_ms: default_paste_delay_ms(),
         typing_tool: default_typing_tool(),
         external_script_path: None,
@@ -1687,6 +1694,11 @@ pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
                 debug!("Found existing settings: {:?}", settings);
                 let mut updated = apply_settings_migrations(&mut settings, &settings_value);
 
+                #[cfg(target_os = "macos")]
+                if repair_invalid_desktop_presence(&mut settings) {
+                    updated = true;
+                }
+
                 // Merge default bindings that are missing from an existing store
                 // (e.g. a shortcut added in a later release, for upgrading users).
                 if ensure_binding_defaults(&mut settings) {
@@ -1731,7 +1743,12 @@ pub fn get_settings(app: &AppHandle) -> AppSettings {
     let mut settings = if let Some(settings_value) = store.get("settings") {
         match serde_json::from_value::<AppSettings>(settings_value.clone()) {
             Ok(mut settings) => {
-                if apply_settings_migrations(&mut settings, &settings_value) {
+                let mut updated = apply_settings_migrations(&mut settings, &settings_value);
+                #[cfg(target_os = "macos")]
+                if repair_invalid_desktop_presence(&mut settings) {
+                    updated = true;
+                }
+                if updated {
                     store.set("settings", serde_json::to_value(&settings).unwrap());
                 }
                 settings
@@ -1849,6 +1866,30 @@ fn apply_settings_migrations(
     updated
 }
 
+/// Keep the persisted desktop-presence invariant intact when a store was
+/// manually edited or written by a version that did not enforce it. Missing
+/// `show_in_dock` values are already defaulted by serde and therefore do not
+/// reach this repair path or cause an eager migration write.
+fn repair_invalid_desktop_presence(settings: &mut AppSettings) -> bool {
+    if !settings.show_tray_icon && !settings.show_in_dock {
+        settings.show_in_dock = true;
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn validate_desktop_presence(
+    show_menu_bar: bool,
+    show_dock: bool,
+) -> Result<(), String> {
+    if show_menu_bar || show_dock {
+        Ok(())
+    } else {
+        Err(INVALID_DESKTOP_PRESENCE_ERROR.to_string())
+    }
+}
+
 pub fn write_settings(app: &AppHandle, settings: AppSettings) {
     let Some(store) = open_settings_store(app) else {
         error!("Settings store unavailable; skipping settings write");
@@ -1890,10 +1931,66 @@ mod tests {
     fn default_settings_disable_auto_submit() {
         let settings = get_default_settings();
         assert!(!settings.auto_submit);
+        assert!(settings.show_in_dock);
         assert_eq!(settings.auto_submit_key, AutoSubmitKey::Enter);
         assert_eq!(
             settings.settings_schema_version,
             CURRENT_SETTINGS_SCHEMA_VERSION
+        );
+    }
+
+    #[test]
+    fn default_settings_enable_both_desktop_presence_affordances() {
+        let settings = get_default_settings();
+
+        assert!(settings.show_tray_icon);
+        assert!(settings.show_in_dock);
+    }
+
+    #[test]
+    fn legacy_settings_default_show_in_dock_without_migration() {
+        let mut raw = serde_json::to_value(get_default_settings()).unwrap();
+        raw.as_object_mut().unwrap().remove("show_in_dock");
+
+        let mut parsed: AppSettings = serde_json::from_value(raw.clone()).unwrap();
+
+        assert!(parsed.show_in_dock);
+        assert!(!apply_settings_migrations(&mut parsed, &raw));
+    }
+
+    #[test]
+    fn desktop_presence_preferences_round_trip_for_menu_bar_only_mode() {
+        let mut settings = get_default_settings();
+        settings.show_tray_icon = true;
+        settings.show_in_dock = false;
+
+        let serialized = serde_json::to_value(&settings).unwrap();
+        let restored: AppSettings = serde_json::from_value(serialized).unwrap();
+
+        assert!(restored.show_tray_icon);
+        assert!(!restored.show_in_dock);
+    }
+
+    #[test]
+    fn invalid_desktop_presence_is_repaired_by_enabling_dock() {
+        let mut settings = get_default_settings();
+        settings.show_tray_icon = false;
+        settings.show_in_dock = false;
+
+        assert!(repair_invalid_desktop_presence(&mut settings));
+        assert!(!settings.show_tray_icon);
+        assert!(settings.show_in_dock);
+        assert!(!repair_invalid_desktop_presence(&mut settings));
+    }
+
+    #[test]
+    fn desktop_presence_rejects_only_the_empty_preference_pair() {
+        assert!(validate_desktop_presence(true, false).is_ok());
+        assert!(validate_desktop_presence(false, true).is_ok());
+        assert!(validate_desktop_presence(true, true).is_ok());
+        assert_eq!(
+            validate_desktop_presence(false, false),
+            Err(INVALID_DESKTOP_PRESENCE_ERROR.to_string())
         );
     }
 

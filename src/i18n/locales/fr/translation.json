@@ -329,6 +329,18 @@
         "label": "Afficher l'icône de la barre",
         "description": "Afficher l'icône de OpenFlow dans la barre système."
       },
+      "showMenuBar": {
+        "label": "Afficher l’icône de la barre des menus",
+        "description": "Garder OpenFlow accessible depuis la barre des menus de macOS."
+      },
+      "showInDock": {
+        "label": "Afficher dans le Dock",
+        "description": "Afficher OpenFlow dans le Dock et le sélecteur d’applications."
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow doit rester accessible depuis la barre des menus ou le Dock. Activez d’abord l’autre option.",
+        "operationError": "Impossible de mettre à jour la présence sur le bureau : {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

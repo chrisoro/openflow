@@ -329,6 +329,18 @@
         "label": "トレイアイコンを表示",
         "description": "システムトレイにOpenFlowのアイコンを表示します。"
       },
+      "showMenuBar": {
+        "label": "メニューバーアイコンを表示",
+        "description": "macOSのメニューバーからOpenFlowを利用できるようにします。"
+      },
+      "showInDock": {
+        "label": "Dockに表示",
+        "description": "Dockとアプリ切り替えにOpenFlowを表示します。"
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlowはメニューバーまたはDockのいずれかから利用できる必要があります。先にもう一方を有効にしてください。",
+        "operationError": "デスクトップ表示を更新できません: {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

@@ -329,6 +329,18 @@
         "label": "Zobrazit ikonu v systémové liště",
         "description": "Zobrazit ikonu OpenFlow v systémové liště."
       },
+      "showMenuBar": {
+        "label": "Zobrazit ikonu v řádku nabídek",
+        "description": "Ponechat OpenFlow dostupný z řádku nabídek macOS."
+      },
+      "showInDock": {
+        "label": "Zobrazit v Docku",
+        "description": "Zobrazit OpenFlow v Docku a přepínači aplikací."
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow musí zůstat dostupný z řádku nabídek nebo Docku. Nejprve zapněte druhou možnost.",
+        "operationError": "Přítomnost na ploše se nepodařilo aktualizovat: {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

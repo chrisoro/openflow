@@ -329,6 +329,18 @@
         "label": "Taskleistensymbol anzeigen",
         "description": "Das OpenFlow-Symbol in der Taskleiste anzeigen."
       },
+      "showMenuBar": {
+        "label": "Menüleisten-Symbol anzeigen",
+        "description": "OpenFlow über die macOS-Menüleiste verfügbar halten."
+      },
+      "showInDock": {
+        "label": "Im Dock anzeigen",
+        "description": "OpenFlow im Dock und im App-Umschalter anzeigen."
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow muss entweder über die Menüleiste oder das Dock verfügbar bleiben. Aktiviere zuerst die andere Option.",
+        "operationError": "Desktop-Anzeige konnte nicht aktualisiert werden: {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

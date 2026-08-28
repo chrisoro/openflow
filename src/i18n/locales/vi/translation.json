@@ -329,6 +329,18 @@
         "label": "Hiển thị biểu tượng khay",
         "description": "Hiển thị biểu tượng OpenFlow trong khay hệ thống."
       },
+      "showMenuBar": {
+        "label": "Hiển thị biểu tượng trên thanh menu",
+        "description": "Giữ OpenFlow luôn có thể truy cập từ thanh menu macOS."
+      },
+      "showInDock": {
+        "label": "Hiển thị trong Dock",
+        "description": "Hiển thị OpenFlow trong Dock và trình chuyển ứng dụng."
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow phải luôn có thể truy cập từ thanh menu hoặc Dock. Hãy bật tùy chọn còn lại trước.",
+        "operationError": "Không thể cập nhật trạng thái hiển thị trên màn hình: {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

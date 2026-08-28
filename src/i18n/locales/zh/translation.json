@@ -329,6 +329,18 @@
         "label": "显示托盘图标",
         "description": "在系统托盘中显示 OpenFlow 图标。"
       },
+      "showMenuBar": {
+        "label": "显示菜单栏图标",
+        "description": "让 OpenFlow 可从 macOS 菜单栏使用。"
+      },
+      "showInDock": {
+        "label": "在 Dock 中显示",
+        "description": "在 Dock 和应用切换器中显示 OpenFlow。"
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow 必须至少能从菜单栏或 Dock 使用。请先开启另一个选项。",
+        "operationError": "无法更新桌面显示状态：{{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

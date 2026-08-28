@@ -1466,6 +1466,8 @@ pub fn change_app_language_setting(app: AppHandle, language: String) -> Result<(
 #[specta::specta]
 pub fn change_show_tray_icon_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
+    #[cfg(target_os = "macos")]
+    settings::validate_desktop_presence(enabled, settings.show_in_dock)?;
     settings.show_tray_icon = enabled;
     settings::write_settings(&app, settings);
 
@@ -1485,6 +1487,36 @@ pub fn change_show_tray_icon_setting(app: AppHandle, enabled: bool) -> Result<()
 
     #[cfg(not(target_os = "macos"))]
     tray::set_tray_visibility(&app, enabled);
+
+    Ok(())
+}
+
+/// Change the macOS Dock presence preference. The command remains registered
+/// on every platform for binding stability, but is effective only on macOS.
+#[tauri::command]
+#[specta::specta]
+pub fn change_show_in_dock_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, enabled);
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut settings = settings::get_settings(&app);
+        settings::validate_desktop_presence(settings.show_tray_icon, enabled)?;
+        settings.show_in_dock = enabled;
+        settings::write_settings(&app, settings);
+
+        let result = crate::desktop_presence::reconcile(
+            &app,
+            crate::desktop_presence::PresenceIntent::DockPreferenceChanged(enabled),
+        )?;
+        if let Some(error) = result.first_rejection() {
+            return Err(error.to_string());
+        }
+    }
 
     Ok(())
 }

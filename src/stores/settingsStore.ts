@@ -19,6 +19,7 @@ interface SettingsStore {
   outputDevices: AudioDevice[];
   customSounds: { start: boolean; stop: boolean };
   postProcessModelOptions: Record<string, string[]>;
+  desktopPresenceError: string | null;
 
   // Actions
   initialize: () => Promise<void>;
@@ -27,6 +28,11 @@ interface SettingsStore {
     key: K,
     value: Settings[K],
   ) => Promise<void>;
+  updateDesktopPresenceSetting: (
+    key: "show_tray_icon" | "show_in_dock",
+    value: boolean,
+  ) => Promise<void>;
+  clearDesktopPresenceError: () => void;
   resetSetting: (key: keyof Settings) => Promise<void>;
   refreshSettings: () => Promise<void>;
   refreshAudioDevices: () => Promise<void>;
@@ -164,6 +170,7 @@ const settingUpdaters: {
   vad_enabled: (value) => commands.changeVadEnabledSetting(value as boolean),
   show_tray_icon: (value) =>
     commands.changeShowTrayIconSetting(value as boolean),
+  show_in_dock: (value) => commands.changeShowInDockSetting(value as boolean),
   transcribe_accelerator: (value) =>
     commands.changeTranscribeAcceleratorSetting(
       value as TranscribeAcceleratorSetting,
@@ -186,6 +193,7 @@ export const useSettingsStore = create<SettingsStore>()(
     outputDevices: [],
     customSounds: { start: false, stop: false },
     postProcessModelOptions: {},
+    desktopPresenceError: null,
 
     // Internal setters
     setSettings: (settings) => set({ settings }),
@@ -216,6 +224,7 @@ export const useSettingsStore = create<SettingsStore>()(
             clamshell_microphone: settings.clamshell_microphone ?? "Default",
             selected_output_device:
               settings.selected_output_device ?? "Default",
+            show_in_dock: settings.show_in_dock ?? true,
           };
           set({ settings: normalizedSettings, isLoading: false });
         } else {
@@ -289,6 +298,50 @@ export const useSettingsStore = create<SettingsStore>()(
     },
 
     // Update a specific setting
+    updateDesktopPresenceSetting: async (key, value) => {
+      const { setUpdating } = get();
+      const updateKey = String(key);
+
+      set({ desktopPresenceError: null });
+      setUpdating(updateKey, true);
+
+      try {
+        set((state) => ({
+          settings: state.settings ? { ...state.settings, [key]: value } : null,
+        }));
+
+        const result = await settingUpdaters[key]!(value);
+        if (
+          typeof result === "object" &&
+          result !== null &&
+          "status" in result &&
+          result.status === "error" &&
+          "error" in result
+        ) {
+          throw new Error(String(result.error));
+        }
+      } catch (error) {
+        console.error(
+          `Failed to update desktop presence setting ${key}:`,
+          error,
+        );
+
+        // A valid preference is persisted before macOS operation errors are
+        // returned. Refreshing here preserves that value while also rolling
+        // back an invalid pair to the backend's atomically retained values.
+        await get().refreshSettings();
+        set({
+          desktopPresenceError:
+            error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        setUpdating(updateKey, false);
+      }
+    },
+
+    clearDesktopPresenceError: () => set({ desktopPresenceError: null }),
+
+    // Update a specific setting
     updateSetting: async <K extends keyof Settings>(
       key: K,
       value: Settings[K],
@@ -326,6 +379,13 @@ export const useSettingsStore = create<SettingsStore>()(
       if (defaultSettings) {
         const defaultValue = defaultSettings[key];
         if (defaultValue !== undefined) {
+          if (key === "show_tray_icon" || key === "show_in_dock") {
+            await get().updateDesktopPresenceSetting(
+              key,
+              defaultValue as boolean,
+            );
+            return;
+          }
           await get().updateSetting(key, defaultValue as any);
         }
       }

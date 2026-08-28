@@ -329,6 +329,18 @@
         "label": "Икона в системната област",
         "description": "Показване на иконата на OpenFlow в системната област."
       },
+      "showMenuBar": {
+        "label": "Показване на икона в лентата с менюта",
+        "description": "OpenFlow остава достъпен от лентата с менюта на macOS."
+      },
+      "showInDock": {
+        "label": "Показване в Dock",
+        "description": "Показване на OpenFlow в Dock и превключвателя на приложения."
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow трябва да остане достъпен от лентата с менюта или Dock. Първо включете другата опция.",
+        "operationError": "Присъствието на работния плот не може да се актуализира: {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

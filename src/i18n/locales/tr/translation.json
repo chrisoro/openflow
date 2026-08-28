@@ -329,6 +329,18 @@
         "label": "Tepsi simgesini göster",
         "description": "OpenFlow simgesini sistem tepsisinde göster."
       },
+      "showMenuBar": {
+        "label": "Menü çubuğu simgesini göster",
+        "description": "OpenFlow'u macOS menü çubuğundan erişilebilir tutun."
+      },
+      "showInDock": {
+        "label": "Dock'ta göster",
+        "description": "OpenFlow'u Dock'ta ve uygulama değiştiricide göster."
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow menü çubuğundan veya Dock'tan erişilebilir olmalıdır. Önce diğer seçeneği etkinleştirin.",
+        "operationError": "Masaüstü görünürlüğü güncellenemedi: {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

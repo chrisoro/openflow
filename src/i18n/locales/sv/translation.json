@@ -329,6 +329,18 @@
         "label": "Visa ikon i systemfältet",
         "description": "Visa OpenFlow-ikonen i systemfältet."
       },
+      "showMenuBar": {
+        "label": "Visa menyradsikon",
+        "description": "Håll OpenFlow tillgängligt från macOS menyrad."
+      },
+      "showInDock": {
+        "label": "Visa i Dock",
+        "description": "Visa OpenFlow i Dock och appväxlaren."
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow måste vara tillgängligt från antingen menyraden eller Dock. Aktivera det andra alternativet först.",
+        "operationError": "Det gick inte att uppdatera skrivbordets synlighet: {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

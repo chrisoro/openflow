@@ -495,6 +495,18 @@
         "label": "Show Tray Icon",
         "description": "Display the OpenFlow icon in the system tray."
       },
+      "showMenuBar": {
+        "label": "Show menu bar icon",
+        "description": "Keep OpenFlow available from the macOS menu bar."
+      },
+      "showInDock": {
+        "label": "Show in Dock",
+        "description": "Show OpenFlow in the Dock and app switcher."
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow must remain available from either the menu bar or Dock. Turn on the other option first.",
+        "operationError": "Unable to update desktop presence: {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",

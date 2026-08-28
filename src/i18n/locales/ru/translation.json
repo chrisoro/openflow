@@ -329,6 +329,18 @@
         "label": "Показать значок в трее",
         "description": "Отображать значок OpenFlow в системном трее."
       },
+      "showMenuBar": {
+        "label": "Показывать значок в строке меню",
+        "description": "Оставлять OpenFlow доступным через строку меню macOS."
+      },
+      "showInDock": {
+        "label": "Показывать в Dock",
+        "description": "Показывать OpenFlow в Dock и переключателе приложений."
+      },
+      "desktopPresence": {
+        "invalidCombination": "OpenFlow должен оставаться доступным через строку меню или Dock. Сначала включите другой вариант.",
+        "operationError": "Не удалось обновить отображение приложения: {{error}}"
+      },
       "overlay": {
         "style": {
           "title": "Overlay",
