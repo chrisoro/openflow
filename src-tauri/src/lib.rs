@@ -47,10 +47,8 @@ use signal_hook::consts::{SIGUSR1, SIGUSR2};
 use signal_hook::iterator::Signals;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
-use tauri::image::Image;
 pub use transcription_coordinator::TranscriptionCoordinator;
 
-use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_log::{Builder as LogBuilder, RotationStrategy, Target, TargetKind};
@@ -124,6 +122,15 @@ fn show_main_window(app: &AppHandle) {
         "Main window not found. Webview labels: {:?}",
         webview_labels
     );
+}
+
+fn should_show_settings_on_startup(
+    should_force_show: bool,
+    should_hide: bool,
+    tray_available: bool,
+    safe_reopening_affordance: Option<bool>,
+) -> bool {
+    should_force_show || !should_hide || !tray_available || safe_reopening_affordance != Some(true)
 }
 
 #[allow(unused_variables)]
@@ -226,89 +233,26 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     #[cfg(unix)]
     signal_handle::setup_signal_handler(app_handle.clone(), signals);
 
-    // Get the current theme to set the appropriate initial icon
-    let initial_theme = tray::get_current_theme(app_handle);
+    #[cfg(target_os = "macos")]
+    let tray_construction_error = match tray::build_tray_icon(app_handle) {
+        Ok(tray) => {
+            app_handle.manage(tray);
+            None
+        }
+        Err(error) => {
+            log::error!("Failed to construct macOS menu-bar item: {}", error);
+            Some(error)
+        }
+    };
 
-    // Choose the appropriate initial icon based on theme
-    let initial_icon_path = tray::get_icon_path(initial_theme, tray::TrayIconState::Idle);
-
-    let tray = TrayIconBuilder::new()
-        .icon(
-            Image::from_path(
-                app_handle
-                    .path()
-                    .resolve(initial_icon_path, tauri::path::BaseDirectory::Resource)
-                    .unwrap(),
-            )
-            .unwrap(),
-        )
-        .tooltip(tray::tray_tooltip())
-        .show_menu_on_left_click(true)
-        .icon_as_template(true)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "settings" => {
-                show_main_window(app);
-            }
-            "check_updates" => {
-                let settings = settings::get_settings(app);
-                if settings.update_checks_enabled {
-                    show_main_window(app);
-                    let _ = app.emit("check-for-updates", ());
-                }
-            }
-            "copy_last_transcript" => {
-                tray::copy_last_transcript(app);
-            }
-            "unload_model" => {
-                let transcription_manager = app.state::<Arc<TranscriptionManager>>();
-                if !transcription_manager.is_model_loaded() {
-                    log::warn!("No model is currently loaded.");
-                    return;
-                }
-                match transcription_manager.unload_model() {
-                    Ok(()) => log::info!("Model unloaded via tray."),
-                    Err(e) => log::error!("Failed to unload model via tray: {}", e),
-                }
-            }
-            "cancel" => {
-                use crate::utils::cancel_current_operation;
-
-                // Use centralized cancellation that handles all operations
-                cancel_current_operation(app);
-            }
-            "quit" => {
-                app.exit(0);
-            }
-            id if id.starts_with("model_select:") => {
-                let model_id = id.strip_prefix("model_select:").unwrap().to_string();
-                let current_model = settings::get_settings(app).selected_model;
-                if model_id == current_model {
-                    return;
-                }
-                let app_clone = app.clone();
-                std::thread::spawn(move || {
-                    match commands::models::switch_active_model(&app_clone, &model_id) {
-                        Ok(()) => {
-                            log::info!("Model switched to {} via tray.", model_id);
-                        }
-                        Err(e) => {
-                            log::error!("Failed to switch model via tray: {}", e);
-                        }
-                    }
-                    tray::update_tray_menu(&app_clone, &tray::TrayIconState::Idle, None);
-                });
-            }
-            _ => {}
-        })
-        .build(app_handle)
-        .unwrap();
-    app_handle.manage(tray);
+    #[cfg(not(target_os = "macos"))]
+    app_handle.manage(tray::build_tray_icon(app_handle).unwrap());
 
     // macOS menu-bar visibility and activation policy are owned by the
     // desktop-presence authority. The non-macOS path retains its existing
     // tray-only behavior below.
     #[cfg(target_os = "macos")]
-    desktop_presence::install(app_handle);
+    desktop_presence::install(app_handle, tray_construction_error);
 
     // Initialize tray menu with idle state
     utils::update_tray_menu(app_handle, &utils::TrayIconState::Idle, None);
@@ -1015,7 +959,7 @@ pub fn run(cli_args: CliArgs) {
             let tray_available = settings.show_tray_icon && !cli_args.no_tray;
 
             #[cfg(target_os = "macos")]
-            desktop_presence::reconcile_and_log(
+            let startup_presence = desktop_presence::reconcile_and_log(
                 &app_handle,
                 desktop_presence::PresenceIntent::Startup(desktop_presence::StartupIntent {
                     show_menu_bar: settings.show_tray_icon,
@@ -1026,7 +970,23 @@ pub fn run(cli_args: CliArgs) {
                 }),
             );
 
-            if should_force_show || !should_hide || !tray_available {
+            // A hidden launch is only safe when the authority achieved at
+            // least one reopening affordance. This includes runtime Dock
+            // fallbacks and covers tray construction or policy failures that
+            // the persisted preference pair cannot predict.
+            #[cfg(target_os = "macos")]
+            let safe_reopening_affordance = startup_presence
+                .as_ref()
+                .map(|result| result.safe_reopening_affordance);
+            #[cfg(not(target_os = "macos"))]
+            let safe_reopening_affordance = Some(true);
+
+            if should_show_settings_on_startup(
+                should_force_show,
+                should_hide,
+                tray_available,
+                safe_reopening_affordance,
+            ) {
                 show_main_window(&app_handle);
             } else {
                 // The macOS authority has already requested the hidden-launch
@@ -1069,4 +1029,29 @@ pub fn run(cli_args: CliArgs) {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_show_settings_on_startup;
+
+    #[test]
+    fn startup_shows_settings_when_presence_has_no_safe_reopening_affordance() {
+        assert!(should_show_settings_on_startup(
+            false,
+            true,
+            true,
+            Some(false),
+        ));
+    }
+
+    #[test]
+    fn startup_keeps_settings_hidden_when_presence_is_safe() {
+        assert!(!should_show_settings_on_startup(
+            false,
+            true,
+            true,
+            Some(true),
+        ));
+    }
 }

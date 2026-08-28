@@ -7,8 +7,8 @@ use log::{error, info, warn};
 use std::sync::Arc;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::TrayIcon;
-use tauri::{AppHandle, Manager, Theme};
+use tauri::tray::{TrayIcon, TrayIconBuilder};
+use tauri::{AppHandle, Emitter, Manager, Theme};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,8 +62,102 @@ pub fn get_icon_path(theme: AppTheme, state: TrayIconState) -> &'static str {
     }
 }
 
+/// Construct the production menu-bar item and its event handlers.
+///
+/// Callers own when the returned item is managed. This lets macOS retry a
+/// failed construction during a later desktop-presence reconciliation while
+/// preserving the existing non-macOS startup failure semantics at the call
+/// site.
+pub(crate) fn build_tray_icon(app_handle: &AppHandle) -> Result<TrayIcon, String> {
+    let initial_theme = get_current_theme(app_handle);
+    let initial_icon_path = get_icon_path(initial_theme, TrayIconState::Idle);
+    #[cfg(target_os = "macos")]
+    let icon_path = app_handle
+        .path()
+        .resolve(initial_icon_path, tauri::path::BaseDirectory::Resource)
+        .map_err(|error| error.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let icon_path = app_handle
+        .path()
+        .resolve(initial_icon_path, tauri::path::BaseDirectory::Resource)
+        .unwrap();
+
+    #[cfg(target_os = "macos")]
+    let icon = Image::from_path(icon_path).map_err(|error| error.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let icon = Image::from_path(icon_path).unwrap();
+
+    let builder = TrayIconBuilder::new()
+        .icon(icon)
+        .tooltip(tray_tooltip())
+        .show_menu_on_left_click(true)
+        .icon_as_template(true)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "settings" => {
+                crate::show_main_window(app);
+            }
+            "check_updates" => {
+                let settings = settings::get_settings(app);
+                if settings.update_checks_enabled {
+                    crate::show_main_window(app);
+                    let _ = app.emit("check-for-updates", ());
+                }
+            }
+            "copy_last_transcript" => {
+                copy_last_transcript(app);
+            }
+            "unload_model" => {
+                let transcription_manager = app.state::<Arc<TranscriptionManager>>();
+                if !transcription_manager.is_model_loaded() {
+                    log::warn!("No model is currently loaded.");
+                    return;
+                }
+                match transcription_manager.unload_model() {
+                    Ok(()) => log::info!("Model unloaded via tray."),
+                    Err(error) => log::error!("Failed to unload model via tray: {}", error),
+                }
+            }
+            "cancel" => {
+                // Use centralized cancellation that handles all operations.
+                crate::utils::cancel_current_operation(app);
+            }
+            "quit" => {
+                app.exit(0);
+            }
+            id if id.starts_with("model_select:") => {
+                let model_id = id.strip_prefix("model_select:").unwrap().to_string();
+                let current_model = settings::get_settings(app).selected_model;
+                if model_id == current_model {
+                    return;
+                }
+                let app_clone = app.clone();
+                std::thread::spawn(move || {
+                    match crate::commands::models::switch_active_model(&app_clone, &model_id) {
+                        Ok(()) => {
+                            log::info!("Model switched to {} via tray.", model_id);
+                        }
+                        Err(error) => {
+                            log::error!("Failed to switch model via tray: {}", error);
+                        }
+                    }
+                    update_tray_menu(&app_clone, &TrayIconState::Idle, None);
+                });
+            }
+            _ => {}
+        })
+        .build(app_handle);
+
+    #[cfg(target_os = "macos")]
+    return builder.map_err(|error| error.to_string());
+    #[cfg(not(target_os = "macos"))]
+    Ok(builder.unwrap())
+}
+
 pub fn change_tray_icon(app: &AppHandle, icon: TrayIconState) {
-    let tray = app.state::<TrayIcon>();
+    let Some(tray) = app.try_state::<TrayIcon>() else {
+        warn!("Cannot change menu-bar icon: tray item is unavailable.");
+        return;
+    };
     let theme = get_current_theme(app);
 
     let icon_path = get_icon_path(theme, icon.clone());
@@ -94,6 +188,11 @@ fn version_label() -> String {
 }
 
 pub fn update_tray_menu(app: &AppHandle, state: &TrayIconState, locale: Option<&str>) {
+    let Some(tray) = app.try_state::<TrayIcon>() else {
+        warn!("Cannot update menu-bar menu: tray item is unavailable.");
+        return;
+    };
+
     let settings = settings::get_settings(app);
 
     let locale = locale.unwrap_or(&settings.app_language);
@@ -217,7 +316,6 @@ pub fn update_tray_menu(app: &AppHandle, state: &TrayIconState, locale: Option<&
         .expect("failed to create menu"),
     };
 
-    let tray = app.state::<TrayIcon>();
     let _ = tray.set_menu(Some(menu));
     let _ = tray.set_icon_as_template(true);
     let _ = tray.set_tooltip(Some(version_label));
@@ -231,7 +329,13 @@ fn last_transcript_text(entry: &HistoryEntry) -> &str {
 }
 
 pub fn set_tray_visibility(app: &AppHandle, visible: bool) {
-    let tray = app.state::<TrayIcon>();
+    let Some(tray) = app.try_state::<TrayIcon>() else {
+        error!(
+            "Failed to set tray visibility to {}: tray item is unavailable",
+            visible
+        );
+        return;
+    };
     if let Err(e) = tray.set_visible(visible) {
         error!("Failed to set tray visibility: {}", e);
     } else {
