@@ -16,6 +16,8 @@ This guide covers how to set up the development environment and build OpenFlow f
 
 - Xcode Command Line Tools
 - Install with: `xcode-select --install`
+- CMake
+- Install with: `brew install cmake`
 
 ##### Intel Mac (x86_64)
 

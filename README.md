@@ -97,7 +97,7 @@ builds are only ad-hoc signed.
 
 ### macOS — Apple Silicon (arm64)
 
-Apple Silicon uses a prebuilt ONNX Runtime, so no extra setup is needed:
+Apple Silicon uses a prebuilt ONNX Runtime; after installing the prerequisites above:
 
 ```bash
 bun install

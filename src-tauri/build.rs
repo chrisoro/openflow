@@ -309,23 +309,6 @@ fn build_apple_intelligence_bridge() {
         .to_string()
     });
 
-    // Check if the SDK supports FoundationModels (required for Apple Intelligence)
-    let framework_path =
-        Path::new(&sdk_path).join("System/Library/Frameworks/FoundationModels.framework");
-    let has_foundation_models = framework_path.exists();
-
-    let source_file = if has_foundation_models {
-        println!("cargo:warning=Building with Apple Intelligence support.");
-        REAL_SWIFT_FILE
-    } else {
-        println!("cargo:warning=Apple Intelligence SDK not found. Building with stubs.");
-        STUB_SWIFT_FILE
-    };
-
-    if !Path::new(source_file).exists() {
-        panic!("Source file {} is missing!", source_file);
-    }
-
     // See SDKROOT note above — same env-override pattern for non-Xcode toolchains.
     let swiftc_path = env::var("SWIFTC").unwrap_or_else(|_| {
         String::from_utf8(
@@ -339,6 +322,29 @@ fn build_apple_intelligence_bridge() {
         .trim()
         .to_string()
     });
+
+    // Check if the SDK supports FoundationModels (required for Apple Intelligence).
+    // Command Line Tools can ship the framework interface without the compiler
+    // plugin that implements FoundationModels' attached macros. Checking only for
+    // the framework makes those SDKs look usable, then fails on @Generable below.
+    let framework_path =
+        Path::new(&sdk_path).join("System/Library/Frameworks/FoundationModels.framework");
+    let has_foundation_models = framework_path.exists()
+        && swift_supports_foundation_models(&swiftc_path, &sdk_path, &out_dir);
+
+    let source_file = if has_foundation_models {
+        println!("cargo:warning=Building with Apple Intelligence support.");
+        REAL_SWIFT_FILE
+    } else {
+        println!(
+            "cargo:warning=Apple Intelligence compiler support unavailable. Building with stubs."
+        );
+        STUB_SWIFT_FILE
+    };
+
+    if !Path::new(source_file).exists() {
+        panic!("Source file {} is missing!", source_file);
+    }
 
     let toolchain_swift_lib = Path::new(&swiftc_path)
         .parent()
@@ -416,4 +422,60 @@ fn build_apple_intelligence_bridge() {
     }
 
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn swift_supports_foundation_models(
+    swiftc_path: &str,
+    sdk_path: &str,
+    out_dir: &std::path::Path,
+) -> bool {
+    use std::fs;
+    use std::process::Command;
+
+    let probe_path = out_dir.join("foundation_models_probe.swift");
+    let probe = r#"
+import FoundationModels
+
+@available(macOS 26.0, *)
+@Generable
+struct FoundationModelsProbe {
+    let value: String
+}
+"#;
+
+    if fs::write(&probe_path, probe).is_err() {
+        println!("cargo:warning=Unable to create FoundationModels compiler probe; using stubs.");
+        return false;
+    }
+
+    let status = Command::new(swiftc_path)
+        .args([
+            "-parse-as-library",
+            "-target",
+            "arm64-apple-macosx11.0",
+            "-sdk",
+            sdk_path,
+            "-typecheck",
+            probe_path.to_str().expect("probe path is not valid UTF-8"),
+        ])
+        .status();
+
+    let _ = fs::remove_file(&probe_path);
+
+    match status {
+        Ok(status) if status.success() => true,
+        Ok(_) => {
+            println!(
+                "cargo:warning=FoundationModels compiler macros are unavailable; using stubs."
+            );
+            false
+        }
+        Err(error) => {
+            println!(
+                "cargo:warning=Unable to probe FoundationModels compiler macros ({error}); using stubs."
+            );
+            false
+        }
+    }
 }
