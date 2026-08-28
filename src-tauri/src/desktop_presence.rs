@@ -10,6 +10,17 @@ use std::sync::Mutex;
 
 use tauri::AppHandle;
 
+pub(crate) const INVALID_DESKTOP_PRESENCE_ERROR: &str =
+    "OpenFlow must remain available from either the menu bar or Dock. Turn on the other option first.";
+
+fn validate_preferences(show_menu_bar: bool, show_dock: bool) -> Result<(), String> {
+    if show_menu_bar || show_dock {
+        Ok(())
+    } else {
+        Err(INVALID_DESKTOP_PRESENCE_ERROR.to_string())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ActivationPolicy {
     Regular,
@@ -141,6 +152,29 @@ impl DesktopPresenceAuthority {
         }
     }
 
+    fn apply_validated_preferences(
+        &mut self,
+        show_menu_bar: bool,
+        show_dock: bool,
+    ) -> ReconcileResult {
+        self.state.show_menu_bar = show_menu_bar;
+        self.state.show_dock = show_dock;
+        self.reconcile_resolved()
+    }
+
+    /// Validate and apply a complete preference pair before reconciling it.
+    /// Keeping the pair together prevents an intermediate disabled/disabled
+    /// state and makes preference transitions atomic at the authority seam.
+    #[cfg(test)]
+    pub(crate) fn update_preferences(
+        &mut self,
+        show_menu_bar: bool,
+        show_dock: bool,
+    ) -> Result<ReconcileResult, String> {
+        validate_preferences(show_menu_bar, show_dock)?;
+        Ok(self.apply_validated_preferences(show_menu_bar, show_dock))
+    }
+
     fn reconcile(&mut self, intent: PresenceIntent) -> ReconcileResult {
         match intent {
             PresenceIntent::Startup(startup) => {
@@ -240,7 +274,12 @@ impl DesktopPresenceAuthority {
                 }
             } else {
                 // Do not remove the menu-bar item after an immediate Regular
-                // failure: it is the only known reopening affordance.
+                // failure: it is the only known reopening affordance. On the
+                // first Dock-only startup the tray was constructed visible
+                // before this authority ran, so retain that known-safe state.
+                if self.state.accepted_menu_bar.is_none() {
+                    self.state.accepted_menu_bar = Some(true);
+                }
                 self.state.active_fallback = Some(RuntimeFallback::MenuBar);
             }
         }
@@ -367,6 +406,33 @@ pub(crate) fn reconcile(
         .map(|mut authority| authority.reconcile(intent))
 }
 
+/// Validate, persist, and reconcile a complete preference pair through the
+/// managed authority. The authority lock covers the whole transaction so an
+/// invalid pair cannot change settings or runtime state, and a valid pair is
+/// persisted before native operations are attempted.
+#[cfg(target_os = "macos")]
+pub(crate) fn update_preferences(
+    app: &AppHandle,
+    show_menu_bar: bool,
+    show_dock: bool,
+) -> Result<ReconcileResult, String> {
+    use tauri::Manager;
+
+    let authority = app.state::<Mutex<DesktopPresenceAuthority>>();
+    let mut authority = authority
+        .lock()
+        .map_err(|_| "desktop presence authority lock poisoned".to_string())?;
+
+    validate_preferences(show_menu_bar, show_dock)?;
+
+    let mut settings = crate::settings::get_settings(app);
+    settings.show_tray_icon = show_menu_bar;
+    settings.show_in_dock = show_dock;
+    crate::settings::write_settings(app, settings);
+
+    Ok(authority.apply_validated_preferences(show_menu_bar, show_dock))
+}
+
 /// Reconcile a lifecycle intent and log immediate failures for callers whose
 /// lifecycle operation cannot return an application error. The result still
 /// records command acceptance versus rejection; neither path claims visual
@@ -478,6 +544,40 @@ mod tests {
             }
         );
         assert!(result.safe_reopening_affordance);
+    }
+
+    #[test]
+    fn dock_only_settings_survive_serde_into_start_hidden_startup() {
+        let mut persisted = crate::settings::get_default_settings();
+        persisted.show_tray_icon = false;
+        persisted.show_in_dock = true;
+
+        let loaded = serde_json::from_value::<crate::settings::AppSettings>(
+            serde_json::to_value(&persisted).expect("settings serialize"),
+        )
+        .expect("settings deserialize");
+        assert!(!loaded.show_tray_icon);
+        assert!(loaded.show_in_dock);
+
+        let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter::default()));
+        let result = authority.reconcile(PresenceIntent::Startup(StartupIntent {
+            show_menu_bar: loaded.show_tray_icon,
+            show_dock: loaded.show_in_dock,
+            start_hidden: true,
+            force_show: false,
+            no_tray: false,
+        }));
+
+        assert_eq!(
+            result.requested,
+            ResolvedPresence {
+                menu_bar: false,
+                dock: true,
+                activation_policy: ActivationPolicy::Regular,
+            }
+        );
+        assert!(result.safe_reopening_affordance);
+        assert!(!authority.state.settings_window_visible);
     }
 
     #[test]
@@ -646,6 +746,111 @@ mod tests {
     }
 
     #[test]
+    fn pair_update_from_menu_bar_only_to_dock_only_replaces_before_removing() {
+        let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter::default()));
+
+        authority.reconcile(PresenceIntent::Startup(StartupIntent {
+            show_menu_bar: true,
+            show_dock: false,
+            start_hidden: true,
+            force_show: false,
+            no_tray: false,
+        }));
+
+        let result = authority
+            .update_preferences(false, true)
+            .expect("the Dock-only pair is valid");
+
+        assert_eq!(
+            result.operations,
+            vec![
+                OperationResult {
+                    operation: Operation::ActivationPolicy(ActivationPolicy::Regular),
+                    outcome: OperationOutcome::Accepted,
+                },
+                OperationResult {
+                    operation: Operation::MenuBarVisibility(false),
+                    outcome: OperationOutcome::Accepted,
+                },
+            ]
+        );
+        assert_eq!(
+            result.requested,
+            ResolvedPresence {
+                menu_bar: false,
+                dock: true,
+                activation_policy: ActivationPolicy::Regular,
+            }
+        );
+    }
+
+    #[test]
+    fn invalid_pair_update_preserves_resolved_presence_and_runtime_state() {
+        let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter::default()));
+        let before = authority.reconcile(PresenceIntent::Startup(StartupIntent {
+            show_menu_bar: true,
+            show_dock: false,
+            start_hidden: true,
+            force_show: false,
+            no_tray: false,
+        }));
+
+        let result = authority.update_preferences(false, false);
+
+        assert_eq!(result, Err(INVALID_DESKTOP_PRESENCE_ERROR.to_string()));
+        let after = authority.reconcile(PresenceIntent::Reapply);
+        assert_eq!(after.requested, before.requested);
+        assert!(after.operations.is_empty());
+    }
+
+    #[test]
+    fn pair_updates_cover_every_valid_transition() {
+        let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter::default()));
+        authority.reconcile(startup(false));
+
+        let transitions = [
+            (
+                (true, false),
+                vec![Operation::ActivationPolicy(ActivationPolicy::Accessory)],
+            ),
+            (
+                (false, true),
+                vec![
+                    Operation::ActivationPolicy(ActivationPolicy::Regular),
+                    Operation::MenuBarVisibility(false),
+                ],
+            ),
+            ((true, true), vec![Operation::MenuBarVisibility(true)]),
+            ((false, true), vec![Operation::MenuBarVisibility(false)]),
+            (
+                (true, false),
+                vec![
+                    Operation::MenuBarVisibility(true),
+                    Operation::ActivationPolicy(ActivationPolicy::Accessory),
+                ],
+            ),
+            (
+                (true, true),
+                vec![Operation::ActivationPolicy(ActivationPolicy::Regular)],
+            ),
+        ];
+
+        for ((show_menu_bar, show_dock), expected_operations) in transitions {
+            let result = authority
+                .update_preferences(show_menu_bar, show_dock)
+                .expect("every listed pair is valid");
+            assert_eq!(
+                result
+                    .operations
+                    .iter()
+                    .map(|operation| operation.operation)
+                    .collect::<Vec<_>>(),
+                expected_operations
+            );
+        }
+    }
+
+    #[test]
     fn rejected_accessory_keeps_menu_bar_as_runtime_fallback() {
         let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter {
             reject_activation: true,
@@ -690,6 +895,34 @@ mod tests {
         assert_eq!(result.active_fallback, Some(RuntimeFallback::MenuBar));
         assert!(result.safe_reopening_affordance);
         assert!(result.first_rejection().is_some());
+    }
+
+    #[test]
+    fn rejected_regular_policy_on_dock_only_startup_retains_menu_bar_fallback() {
+        let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter {
+            reject_activation: true,
+            ..TestAdapter::default()
+        }));
+
+        let result = authority.reconcile(PresenceIntent::Startup(StartupIntent {
+            show_menu_bar: false,
+            show_dock: true,
+            start_hidden: true,
+            force_show: false,
+            no_tray: false,
+        }));
+
+        assert_eq!(
+            result.operations,
+            vec![OperationResult {
+                operation: Operation::ActivationPolicy(ActivationPolicy::Regular),
+                outcome: OperationOutcome::Rejected(
+                    "activation-policy operation rejected".to_string(),
+                ),
+            }]
+        );
+        assert_eq!(result.active_fallback, Some(RuntimeFallback::MenuBar));
+        assert!(result.safe_reopening_affordance);
     }
 
     #[test]

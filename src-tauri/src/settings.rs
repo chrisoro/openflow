@@ -9,8 +9,6 @@ use tauri_plugin_store::StoreExt;
 
 pub const APPLE_INTELLIGENCE_PROVIDER_ID: &str = "apple_intelligence";
 pub const APPLE_INTELLIGENCE_DEFAULT_MODEL_ID: &str = "Apple Intelligence";
-pub const INVALID_DESKTOP_PRESENCE_ERROR: &str =
-    "OpenFlow must remain available from either the menu bar or Dock. Turn on the other option first.";
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
 #[serde(rename_all = "lowercase")]
@@ -1879,17 +1877,6 @@ fn repair_invalid_desktop_presence(settings: &mut AppSettings) -> bool {
     }
 }
 
-pub(crate) fn validate_desktop_presence(
-    show_menu_bar: bool,
-    show_dock: bool,
-) -> Result<(), String> {
-    if show_menu_bar || show_dock {
-        Ok(())
-    } else {
-        Err(INVALID_DESKTOP_PRESENCE_ERROR.to_string())
-    }
-}
-
 pub fn write_settings(app: &AppHandle, settings: AppSettings) {
     let Some(store) = open_settings_store(app) else {
         error!("Settings store unavailable; skipping settings write");
@@ -1981,17 +1968,6 @@ mod tests {
         assert!(!settings.show_tray_icon);
         assert!(settings.show_in_dock);
         assert!(!repair_invalid_desktop_presence(&mut settings));
-    }
-
-    #[test]
-    fn desktop_presence_rejects_only_the_empty_preference_pair() {
-        assert!(validate_desktop_presence(true, false).is_ok());
-        assert!(validate_desktop_presence(false, true).is_ok());
-        assert!(validate_desktop_presence(true, true).is_ok());
-        assert_eq!(
-            validate_desktop_presence(false, false),
-            Err(INVALID_DESKTOP_PRESENCE_ERROR.to_string())
-        );
     }
 
     #[test]

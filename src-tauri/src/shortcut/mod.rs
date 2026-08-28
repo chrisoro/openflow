@@ -1465,34 +1465,56 @@ pub fn change_app_language_setting(app: AppHandle, language: String) -> Result<(
 #[tauri::command]
 #[specta::specta]
 pub fn change_show_tray_icon_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
-    let mut settings = settings::get_settings(&app);
-    #[cfg(target_os = "macos")]
-    settings::validate_desktop_presence(enabled, settings.show_in_dock)?;
-    settings.show_tray_icon = enabled;
-    settings::write_settings(&app, settings);
-
-    // Apply the change immediately. On macOS the desktop-presence authority
-    // owns both menu-bar visibility and activation policy; other platforms
-    // retain their existing tray-only behavior.
     #[cfg(target_os = "macos")]
     {
-        let result = crate::desktop_presence::reconcile(
-            &app,
-            crate::desktop_presence::PresenceIntent::MenuBarPreferenceChanged(enabled),
-        )?;
+        let settings = settings::get_settings(&app);
+        return change_desktop_presence_settings(app, enabled, settings.show_in_dock);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut settings = settings::get_settings(&app);
+        settings.show_tray_icon = enabled;
+        settings::write_settings(&app, settings);
+        tray::set_tray_visibility(&app, enabled);
+        Ok(())
+    }
+}
+
+/// Atomically change both macOS desktop-presence preferences.
+///
+/// The desktop-presence authority owns validation, persistence ordering, and
+/// runtime reconciliation as one serialized transaction.
+#[tauri::command]
+#[specta::specta]
+pub fn change_desktop_presence_settings(
+    app: AppHandle,
+    show_menu_bar: bool,
+    show_dock: bool,
+) -> Result<(), String> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut settings = settings::get_settings(&app);
+        settings.show_tray_icon = show_menu_bar;
+        settings::write_settings(&app, settings);
+        tray::set_tray_visibility(&app, show_menu_bar);
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let result = crate::desktop_presence::update_preferences(&app, show_menu_bar, show_dock)?;
         if let Some(error) = result.first_rejection() {
             return Err(error.to_string());
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
-    tray::set_tray_visibility(&app, enabled);
-
     Ok(())
 }
 
-/// Change the macOS Dock presence preference. The command remains registered
-/// on every platform for binding stability, but is effective only on macOS.
+/// Change only the macOS Dock preference while retaining the existing menu-bar
+/// preference. Kept as a compatibility command for callers generated against
+/// the earlier one-field API; new settings UI uses the atomic pair command.
 #[tauri::command]
 #[specta::specta]
 pub fn change_show_in_dock_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
@@ -1504,21 +1526,9 @@ pub fn change_show_in_dock_setting(app: AppHandle, enabled: bool) -> Result<(), 
 
     #[cfg(target_os = "macos")]
     {
-        let mut settings = settings::get_settings(&app);
-        settings::validate_desktop_presence(settings.show_tray_icon, enabled)?;
-        settings.show_in_dock = enabled;
-        settings::write_settings(&app, settings);
-
-        let result = crate::desktop_presence::reconcile(
-            &app,
-            crate::desktop_presence::PresenceIntent::DockPreferenceChanged(enabled),
-        )?;
-        if let Some(error) = result.first_rejection() {
-            return Err(error.to_string());
-        }
+        let settings = settings::get_settings(&app);
+        change_desktop_presence_settings(app, settings.show_tray_icon, enabled)
     }
-
-    Ok(())
 }
 
 /// Save accelerator settings and make the next model use reload with them.

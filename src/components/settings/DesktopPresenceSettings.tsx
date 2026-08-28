@@ -6,6 +6,8 @@ import { Alert } from "../ui/Alert";
 import { ShowInDock } from "./ShowInDock";
 import { ShowTrayIcon } from "./ShowTrayIcon";
 import {
+  classifyDesktopPresenceError,
+  getDesktopPresenceGroupAttributes,
   resolveDesktopPresenceView,
   type DesktopPresenceControl,
 } from "./desktopPresenceView";
@@ -15,8 +17,35 @@ interface DesktopPresenceSettingsProps {
   grouped?: boolean;
 }
 
-const INVALID_DESKTOP_PRESENCE_ERROR =
-  "OpenFlow must remain available from either the menu bar or Dock. Turn on the other option first.";
+export interface DesktopPresenceFeedbackProps {
+  error: string;
+}
+
+export const DesktopPresenceFeedback: React.FC<
+  DesktopPresenceFeedbackProps
+> = ({ error }) => {
+  const { t } = useTranslation();
+  const feedbackKind = classifyDesktopPresenceError(error);
+
+  return (
+    <div
+      id="desktop-presence-feedback"
+      role="alert"
+      aria-live="assertive"
+      aria-atomic="true"
+      data-feedback-kind={feedbackKind}
+      className="px-4 pb-2"
+    >
+      <Alert variant="error" contained>
+        {feedbackKind === "invalid-combination"
+          ? t("settings.advanced.desktopPresence.invalidCombination")
+          : t("settings.advanced.desktopPresence.operationError", {
+              error,
+            })}
+      </Alert>
+    </div>
+  );
+};
 
 export const DesktopPresenceSettings: React.FC<
   DesktopPresenceSettingsProps
@@ -29,7 +58,9 @@ export const DesktopPresenceSettings: React.FC<
     (state) => state.clearDesktopPresenceError,
   );
 
-  useEffect(() => clearError, [clearError]);
+  useEffect(() => {
+    return () => clearError();
+  }, [clearError]);
 
   const controls = view.controls.map((control: DesktopPresenceControl) => {
     switch (control) {
@@ -64,20 +95,16 @@ export const DesktopPresenceSettings: React.FC<
     return <>{controls}</>;
   }
 
+  const groupAttributes = getDesktopPresenceGroupAttributes(error);
+
   return (
-    <>
+    <div
+      role={groupAttributes.role}
+      aria-label={t(groupAttributes.ariaLabelKey)}
+      aria-describedby={groupAttributes.ariaDescribedBy}
+    >
       {controls}
-      {error && (
-        <div role="alert" aria-live="assertive" className="px-4 pb-2">
-          <Alert variant="error" contained>
-            {error === INVALID_DESKTOP_PRESENCE_ERROR
-              ? t("settings.advanced.desktopPresence.invalidCombination")
-              : t("settings.advanced.desktopPresence.operationError", {
-                  error,
-                })}
-          </Alert>
-        </div>
-      )}
-    </>
+      {error && <DesktopPresenceFeedback error={error} />}
+    </div>
   );
 };
