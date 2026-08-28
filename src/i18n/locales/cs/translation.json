@@ -339,7 +339,7 @@
       },
       "desktopPresence": {
         "invalidCombination": "OpenFlow musí zůstat dostupný z řádku nabídek nebo Docku. Nejprve zapněte druhou možnost.",
-        "operationError": "Přítomnost na ploše se nepodařilo aktualizovat: {{error}}"
+        "operationError": "Přítomnost na ploše se nepodařilo aktualizovat."
       },
       "overlay": {
         "style": {

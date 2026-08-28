@@ -23,7 +23,7 @@ async resetBinding(id: string) : Promise<Result<BindingResponse, string>> {
 },
 /**
  * Clear a binding back to UNBOUND (empty `current_binding`).
- * 
+ *
  * `change_binding` deliberately rejects an empty value — every *normal*
  * shortcut must always hold one. But bindings seeded unbound (a meeting-capture
  * hotkey, per-agent hotkeys) have "unset" as a legitimate state the user can
@@ -531,7 +531,13 @@ async changeShowTrayIconSetting(enabled: boolean) : Promise<Result<null, string>
     else return { status: "error", error: e  as any };
 }
 },
-async changeDesktopPresenceSettings(showMenuBar: boolean, showDock: boolean) : Promise<Result<null, string>> {
+/**
+ * Atomically change both macOS desktop-presence preferences.
+ *
+ * The desktop-presence authority owns validation, persistence ordering, and
+ * runtime reconciliation as one serialized transaction.
+ */
+async changeDesktopPresenceSettings(showMenuBar: boolean, showDock: boolean) : Promise<Result<null, DesktopPresenceError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_desktop_presence_settings", { showMenuBar, showDock }) };
 } catch (e) {
@@ -539,6 +545,11 @@ async changeDesktopPresenceSettings(showMenuBar: boolean, showDock: boolean) : P
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Change only the macOS Dock preference while retaining the existing menu-bar
+ * preference. Kept as a compatibility command for callers generated against
+ * the earlier one-field API; new settings UI uses the atomic pair command.
+ */
 async changeShowInDockSetting(enabled: boolean) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_show_in_dock_setting", { enabled }) };
@@ -1957,7 +1968,12 @@ dictionary_migrated?: boolean; model_unload_timeout?: ModelUnloadTimeout; word_c
  * "Mail") → a cleanup prompt/instruction string. When the frontmost app
  * matches an entry, its prompt is used instead of the selected default.
  */
-per_app_prompts?: Partial<{ [key in string]: string }>; mute_while_recording?: boolean; append_trailing_space?: boolean; app_language?: string; experimental_enabled?: boolean; lazy_stream_close?: boolean; keyboard_implementation?: KeyboardImplementation; show_tray_icon?: boolean; show_in_dock?: boolean; paste_delay_ms?: number; typing_tool?: TypingTool; external_script_path: string | null; custom_filler_words?: string[] | null; transcribe_accelerator?: TranscribeAcceleratorSetting; ort_accelerator?: OrtAcceleratorSetting; transcribe_gpu_device?: number; extra_recording_buffer_ms?: number; vad_enabled?: boolean;
+per_app_prompts?: Partial<{ [key in string]: string }>; mute_while_recording?: boolean; append_trailing_space?: boolean; app_language?: string; experimental_enabled?: boolean; lazy_stream_close?: boolean; keyboard_implementation?: KeyboardImplementation; show_tray_icon?: boolean;
+/**
+ * On macOS, keep OpenFlow visible in the Dock and app switcher. The
+ * defaulted field preserves menu-bar-only compatibility with older stores.
+ */
+show_in_dock?: boolean; paste_delay_ms?: number; typing_tool?: TypingTool; external_script_path: string | null; custom_filler_words?: string[] | null; transcribe_accelerator?: TranscribeAcceleratorSetting; ort_accelerator?: OrtAcceleratorSetting; transcribe_gpu_device?: number; extra_recording_buffer_ms?: number; vad_enabled?: boolean;
 /**
  * Which recording overlay to show: None / Minimal / Live. Streaming mode is
  * not gated on this — that follows model capability. Migrated from the old
@@ -2148,6 +2164,8 @@ export type CliAgentDefaults = { command_template: string; prompt_via: PromptDel
 binary_name: string | null }
 export type ClipboardHandling = "dont_modify" | "copy_to_clipboard"
 export type CustomSounds = { start: boolean; stop: boolean }
+export type DesktopPresenceError = { kind: DesktopPresenceErrorKind; message: string }
+export type DesktopPresenceErrorKind = "invalidCombination" | "operationFailure"
 /**
  * Which diarization mode a meeting will run, after the degrade decision.
  */

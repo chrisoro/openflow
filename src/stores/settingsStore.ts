@@ -10,10 +10,12 @@ import type {
 } from "@/bindings";
 import { commands } from "@/bindings";
 import {
-  classifyDesktopPresenceError,
+  desktopPresenceErrorKind,
   updateDesktopPresencePreferences,
+  type DesktopPresenceFeedbackKind,
+  type DesktopPresencePreferences,
   type DesktopPresencePreferenceKey,
-} from "@/components/settings/desktopPresenceView";
+} from "@/lib/desktopPresence";
 
 interface SettingsStore {
   settings: Settings | null;
@@ -24,7 +26,7 @@ interface SettingsStore {
   outputDevices: AudioDevice[];
   customSounds: { start: boolean; stop: boolean };
   postProcessModelOptions: Record<string, string[]>;
-  desktopPresenceError: string | null;
+  desktopPresenceError: DesktopPresenceFeedbackKind | null;
 
   // Actions
   initialize: () => Promise<void>;
@@ -36,6 +38,13 @@ interface SettingsStore {
   updateDesktopPresenceSetting: (
     key: DesktopPresencePreferenceKey,
     value: boolean,
+  ) => Promise<void>;
+  resetDesktopPresenceSettings: () => Promise<void>;
+  applyDesktopPresencePreferences: (
+    resolveNextPair: (
+      current: DesktopPresencePreferences,
+    ) => DesktopPresencePreferences,
+    updateKeys: readonly DesktopPresencePreferenceKey[],
   ) => Promise<void>;
   clearDesktopPresenceError: () => void;
   resetSetting: (key: keyof Settings) => Promise<void>;
@@ -307,26 +316,20 @@ export const useSettingsStore = create<SettingsStore>()(
       }
     },
 
-    // Update a specific setting
-    updateDesktopPresenceSetting: (key, value) => {
+    applyDesktopPresencePreferences: (resolveNextPair, updateKeys) => {
       const update = async () => {
         // Read the current pair when this request reaches the queue. This
         // makes each queued click build on the preceding accepted or rolled
         // back state rather than on a stale snapshot from click time.
         const { setUpdating, settings } = get();
-        const updateKey = String(key);
         const previousPair = {
           show_menu_bar: settings?.show_tray_icon ?? true,
           show_in_dock: settings?.show_in_dock ?? true,
         };
-        const nextPair = updateDesktopPresencePreferences(
-          previousPair,
-          key,
-          value,
-        );
+        const nextPair = resolveNextPair(previousPair);
 
         set({ desktopPresenceError: null });
-        setUpdating(updateKey, true);
+        updateKeys.forEach((key) => setUpdating(key, true));
 
         try {
           set((state) => ({
@@ -344,42 +347,40 @@ export const useSettingsStore = create<SettingsStore>()(
             nextPair.show_in_dock,
           );
           if (result.status === "error") {
-            throw new Error(result.error);
+            const feedbackKind = desktopPresenceErrorKind(result.error);
+            console.error(
+              "Failed to update desktop presence settings:",
+              result.error.message,
+            );
+
+            if (feedbackKind === "invalidCombination") {
+              set((state) => ({
+                settings: state.settings
+                  ? {
+                      ...state.settings,
+                      show_tray_icon: previousPair.show_menu_bar,
+                      show_in_dock: previousPair.show_in_dock,
+                    }
+                  : null,
+              }));
+            }
+
+            // A valid preference is persisted before macOS operation errors
+            // are returned. Refreshing here preserves that value while also
+            // rolling back an invalid pair to the backend's retained values.
+            await get().refreshSettings();
+            set({ desktopPresenceError: feedbackKind });
+            return;
           }
           // Keep this explicit: an earlier rejected request may have left a
           // group-level message visible until the next successful update.
           set({ desktopPresenceError: null });
         } catch (error) {
-          console.error(
-            `Failed to update desktop presence setting ${key}:`,
-            error,
-          );
-
-          const errorMessage =
-            error instanceof Error ? error.message : String(error);
-          if (
-            classifyDesktopPresenceError(errorMessage) === "invalid-combination"
-          ) {
-            set((state) => ({
-              settings: state.settings
-                ? {
-                    ...state.settings,
-                    show_tray_icon: previousPair.show_menu_bar,
-                    show_in_dock: previousPair.show_in_dock,
-                  }
-                : null,
-            }));
-          }
-
-          // A valid preference is persisted before macOS operation errors are
-          // returned. Refreshing here preserves that value while also rolling
-          // back an invalid pair to the backend's atomically retained values.
+          console.error("Failed to update desktop presence settings:", error);
           await get().refreshSettings();
-          set({
-            desktopPresenceError: errorMessage,
-          });
+          set({ desktopPresenceError: "operationFailure" });
         } finally {
-          setUpdating(updateKey, false);
+          updateKeys.forEach((key) => setUpdating(key, false));
         }
       };
 
@@ -387,6 +388,21 @@ export const useSettingsStore = create<SettingsStore>()(
       desktopPresenceUpdateQueue = queuedUpdate.catch(() => undefined);
       return queuedUpdate;
     },
+
+    // Update a specific setting as one complete preference-pair transaction.
+    updateDesktopPresenceSetting: (key, value) =>
+      get().applyDesktopPresencePreferences(
+        (current) => updateDesktopPresencePreferences(current, key, value),
+        [key],
+      ),
+
+    // Full settings reset paths can restore both defaults with one native
+    // reconciliation rather than exposing an intermediate preference pair.
+    resetDesktopPresenceSettings: () =>
+      get().applyDesktopPresencePreferences(
+        () => ({ show_menu_bar: true, show_in_dock: true }),
+        ["show_tray_icon", "show_in_dock"],
+      ),
 
     clearDesktopPresenceError: () => set({ desktopPresenceError: null }),
 

@@ -1468,7 +1468,8 @@ pub fn change_show_tray_icon_setting(app: AppHandle, enabled: bool) -> Result<()
     #[cfg(target_os = "macos")]
     {
         let settings = settings::get_settings(&app);
-        return change_desktop_presence_settings(app, enabled, settings.show_in_dock);
+        return change_desktop_presence_settings(app, enabled, settings.show_in_dock)
+            .map_err(|error| error.to_string());
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -1491,7 +1492,7 @@ pub fn change_desktop_presence_settings(
     app: AppHandle,
     show_menu_bar: bool,
     show_dock: bool,
-) -> Result<(), String> {
+) -> Result<(), crate::desktop_presence::DesktopPresenceError> {
     #[cfg(not(target_os = "macos"))]
     {
         let mut settings = settings::get_settings(&app);
@@ -1503,10 +1504,7 @@ pub fn change_desktop_presence_settings(
 
     #[cfg(target_os = "macos")]
     {
-        let result = crate::desktop_presence::update_preferences(&app, show_menu_bar, show_dock)?;
-        if let Some(error) = result.first_rejection() {
-            return Err(error.to_string());
-        }
+        crate::desktop_presence::update_preferences(&app, show_menu_bar, show_dock)?;
     }
 
     Ok(())
@@ -1528,6 +1526,7 @@ pub fn change_show_in_dock_setting(app: AppHandle, enabled: bool) -> Result<(), 
     {
         let settings = settings::get_settings(&app);
         change_desktop_presence_settings(app, settings.show_tray_icon, enabled)
+            .map_err(|error| error.to_string())
     }
 }
 

@@ -339,7 +339,7 @@
       },
       "desktopPresence": {
         "invalidCombination": "OpenFlow muss entweder über die Menüleiste oder das Dock verfügbar bleiben. Aktiviere zuerst die andere Option.",
-        "operationError": "Desktop-Anzeige konnte nicht aktualisiert werden: {{error}}"
+        "operationError": "Desktop-Anzeige konnte nicht aktualisiert werden."
       },
       "overlay": {
         "style": {

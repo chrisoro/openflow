@@ -339,7 +339,7 @@
       },
       "desktopPresence": {
         "invalidCombination": "OpenFlowはメニューバーまたはDockのいずれかから利用できる必要があります。先にもう一方を有効にしてください。",
-        "operationError": "デスクトップ表示を更新できません: {{error}}"
+        "operationError": "デスクトップ表示を更新できません。"
       },
       "overlay": {
         "style": {

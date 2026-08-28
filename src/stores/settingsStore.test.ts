@@ -2,13 +2,21 @@ import { describe, expect, test } from "bun:test";
 import {
   commands,
   type AppSettings as Settings,
+  type DesktopPresenceError,
   type Result,
 } from "../bindings";
-import {
-  INVALID_DESKTOP_PRESENCE_ERROR,
-  classifyDesktopPresenceError,
-} from "../components/settings/desktopPresenceView";
+import { desktopPresenceErrorKind } from "../lib/desktopPresence";
 import { useSettingsStore } from "./settingsStore";
+
+const invalidCombinationError = {
+  kind: "invalidCombination",
+  message: "invalid desktop presence combination",
+} as const;
+
+const operationFailureError = {
+  kind: "operationFailure",
+  message: "activation-policy operation rejected",
+} as const;
 
 const makeSettings = (showMenuBar: boolean, showDock: boolean): Settings =>
   ({
@@ -36,7 +44,7 @@ describe("desktop presence store updates", () => {
     const calls: Array<[boolean, boolean]> = [];
     commands.changeDesktopPresenceSettings = async (showMenuBar, showDock) => {
       calls.push([showMenuBar, showDock]);
-      return { status: "error", error: INVALID_DESKTOP_PRESENCE_ERROR };
+      return { status: "error", error: invalidCombinationError };
     };
     commands.getAppSettings = async (): Promise<Result<Settings, string>> => ({
       status: "ok",
@@ -52,16 +60,15 @@ describe("desktop presence store updates", () => {
     expect(settings?.show_tray_icon).toEqual(true);
     expect(settings?.show_in_dock).toEqual(false);
     expect(useSettingsStore.getState().desktopPresenceError).toEqual(
-      INVALID_DESKTOP_PRESENCE_ERROR,
+      "invalidCombination",
     );
   });
 
   test("keeps a valid requested pair after an operation failure", async () => {
     resetTestState();
-    const operationError = "activation-policy operation rejected";
     commands.changeDesktopPresenceSettings = async () => ({
       status: "error",
-      error: operationError,
+      error: operationFailureError,
     });
     commands.getAppSettings = async (): Promise<Result<Settings, string>> => ({
       status: "ok",
@@ -76,16 +83,16 @@ describe("desktop presence store updates", () => {
     expect(settings?.show_tray_icon).toEqual(true);
     expect(settings?.show_in_dock).toEqual(true);
     expect(useSettingsStore.getState().desktopPresenceError).toEqual(
-      operationError,
+      "operationFailure",
     );
-    expect(classifyDesktopPresenceError(operationError)).toEqual(
-      "operation-failure",
+    expect(desktopPresenceErrorKind(operationFailureError)).toEqual(
+      "operationFailure",
     );
   });
 
   test("clears feedback after a successful update", async () => {
     resetTestState();
-    useSettingsStore.setState({ desktopPresenceError: "old failure" });
+    useSettingsStore.setState({ desktopPresenceError: "operationFailure" });
     commands.changeDesktopPresenceSettings = async () => ({
       status: "ok",
       data: null,
@@ -129,7 +136,7 @@ describe("desktop presence store updates", () => {
     expect(useSettingsStore.getState().settings?.show_in_dock).toEqual(true);
   });
 
-  test("restoring both presence defaults results in both reopening affordances", async () => {
+  test("a full reset restores both presence defaults in one transaction", async () => {
     resetTestState();
     useSettingsStore.setState({ settings: makeSettings(true, false) });
     const calls: Array<[boolean, boolean]> = [];
@@ -138,24 +145,45 @@ describe("desktop presence store updates", () => {
       return { status: "ok", data: null };
     };
 
-    await useSettingsStore.getState().resetSetting("show_tray_icon");
-    await useSettingsStore.getState().resetSetting("show_in_dock");
+    await useSettingsStore.getState().resetDesktopPresenceSettings();
 
-    expect(calls).toEqual([
-      [true, false],
-      [true, true],
-    ]);
+    expect(calls).toEqual([[true, true]]);
     expect(useSettingsStore.getState().settings?.show_tray_icon).toEqual(true);
     expect(useSettingsStore.getState().settings?.show_in_dock).toEqual(true);
+  });
+
+  test("a full reset marks both controls pending until reconciliation completes", async () => {
+    resetTestState();
+    let releaseReset!: (result: Result<null, DesktopPresenceError>) => void;
+    commands.changeDesktopPresenceSettings = () =>
+      new Promise((resolve) => {
+        releaseReset = resolve;
+      });
+
+    const reset = useSettingsStore.getState().resetDesktopPresenceSettings();
+    await Promise.resolve();
+
+    expect(useSettingsStore.getState().isUpdating.show_tray_icon).toEqual(true);
+    expect(useSettingsStore.getState().isUpdating.show_in_dock).toEqual(true);
+
+    releaseReset({ status: "ok", data: null });
+    await reset;
+
+    expect(useSettingsStore.getState().isUpdating.show_tray_icon).toEqual(
+      false,
+    );
+    expect(useSettingsStore.getState().isUpdating.show_in_dock).toEqual(false);
   });
 
   test("serializes rapid pair updates in requested order", async () => {
     resetTestState();
     useSettingsStore.setState({ settings: makeSettings(true, true) });
-    let releaseFirst!: (result: Result<null, string>) => void;
-    const firstRequest = new Promise<Result<null, string>>((resolve) => {
-      releaseFirst = resolve;
-    });
+    let releaseFirst!: (result: Result<null, DesktopPresenceError>) => void;
+    const firstRequest = new Promise<Result<null, DesktopPresenceError>>(
+      (resolve) => {
+        releaseFirst = resolve;
+      },
+    );
     const calls: Array<[boolean, boolean]> = [];
     commands.changeDesktopPresenceSettings = async (showMenuBar, showDock) => {
       calls.push([showMenuBar, showDock]);

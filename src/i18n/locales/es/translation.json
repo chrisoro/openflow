@@ -339,7 +339,7 @@
       },
       "desktopPresence": {
         "invalidCombination": "OpenFlow debe seguir disponible desde la barra de menús o el Dock. Activa primero la otra opción.",
-        "operationError": "No se pudo actualizar la presencia en el escritorio: {{error}}"
+        "operationError": "No se pudo actualizar la presencia en el escritorio."
       },
       "overlay": {
         "style": {

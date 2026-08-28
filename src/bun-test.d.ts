@@ -5,5 +5,9 @@ declare module "bun:test" {
   export function test(name: string, fn: TestFunction): void;
   export function expect<T>(actual: T): {
     toEqual(expected: unknown): void;
+    toBeGreaterThan(expected: number): void;
+  };
+  export const mock: {
+    module(path: string, factory: () => Record<string, unknown>): void;
   };
 }

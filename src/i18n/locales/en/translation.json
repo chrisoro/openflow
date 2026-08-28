@@ -505,7 +505,7 @@
       },
       "desktopPresence": {
         "invalidCombination": "OpenFlow must remain available from either the menu bar or Dock. Turn on the other option first.",
-        "operationError": "Unable to update desktop presence: {{error}}"
+        "operationError": "Unable to update desktop presence."
       },
       "overlay": {
         "style": {

@@ -339,7 +339,7 @@
       },
       "desktopPresence": {
         "invalidCombination": "OpenFlow חייב להישאר זמין משורת התפריטים או מה‑Dock. יש להפעיל תחילה את האפשרות האחרת.",
-        "operationError": "לא ניתן לעדכן את נוכחות היישום בשולחן העבודה: {{error}}"
+        "operationError": "לא ניתן לעדכן את נוכחות היישום בשולחן העבודה."
       },
       "overlay": {
         "style": {

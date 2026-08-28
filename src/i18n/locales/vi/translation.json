@@ -339,7 +339,7 @@
       },
       "desktopPresence": {
         "invalidCombination": "OpenFlow phải luôn có thể truy cập từ thanh menu hoặc Dock. Hãy bật tùy chọn còn lại trước.",
-        "operationError": "Không thể cập nhật trạng thái hiển thị trên màn hình: {{error}}"
+        "operationError": "Không thể cập nhật trạng thái hiển thị trên màn hình."
       },
       "overlay": {
         "style": {

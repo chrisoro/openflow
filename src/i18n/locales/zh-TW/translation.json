@@ -339,7 +339,7 @@
       },
       "desktopPresence": {
         "invalidCombination": "OpenFlow 必須至少能從選單列或 Dock 使用。請先開啟另一個選項。",
-        "operationError": "無法更新桌面顯示狀態：{{error}}"
+        "operationError": "無法更新桌面顯示狀態。"
       },
       "overlay": {
         "style": {

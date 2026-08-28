@@ -339,7 +339,7 @@
       },
       "desktopPresence": {
         "invalidCombination": "OpenFlow должен оставаться доступным через строку меню или Dock. Сначала включите другой вариант.",
-        "operationError": "Не удалось обновить отображение приложения: {{error}}"
+        "operationError": "Не удалось обновить отображение приложения."
       },
       "overlay": {
         "style": {

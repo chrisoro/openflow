@@ -339,7 +339,7 @@
       },
       "desktopPresence": {
         "invalidCombination": "OpenFlow musi pozostać dostępny z paska menu lub Docka. Najpierw włącz drugą opcję.",
-        "operationError": "Nie można zaktualizować obecności na pulpicie: {{error}}"
+        "operationError": "Nie można zaktualizować obecności na pulpicie."
       },
       "overlay": {
         "style": {

@@ -339,7 +339,7 @@
       },
       "desktopPresence": {
         "invalidCombination": "OpenFlow menü çubuğundan veya Dock'tan erişilebilir olmalıdır. Önce diğer seçeneği etkinleştirin.",
-        "operationError": "Masaüstü görünürlüğü güncellenemedi: {{error}}"
+        "operationError": "Masaüstü görünürlüğü güncellenemedi."
       },
       "overlay": {
         "style": {

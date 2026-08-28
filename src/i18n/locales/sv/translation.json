@@ -339,7 +339,7 @@
       },
       "desktopPresence": {
         "invalidCombination": "OpenFlow måste vara tillgängligt från antingen menyraden eller Dock. Aktivera det andra alternativet först.",
-        "operationError": "Det gick inte att uppdatera skrivbordets synlighet: {{error}}"
+        "operationError": "Det gick inte att uppdatera skrivbordets synlighet."
       },
       "overlay": {
         "style": {

@@ -5,8 +5,8 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { Alert } from "../ui/Alert";
 import { ShowInDock } from "./ShowInDock";
 import { ShowTrayIcon } from "./ShowTrayIcon";
+import type { DesktopPresenceFeedbackKind } from "../../lib/desktopPresence";
 import {
-  classifyDesktopPresenceError,
   getDesktopPresenceGroupAttributes,
   resolveDesktopPresenceView,
   type DesktopPresenceControl,
@@ -18,14 +18,13 @@ interface DesktopPresenceSettingsProps {
 }
 
 export interface DesktopPresenceFeedbackProps {
-  error: string;
+  feedbackKind: DesktopPresenceFeedbackKind;
 }
 
 export const DesktopPresenceFeedback: React.FC<
   DesktopPresenceFeedbackProps
-> = ({ error }) => {
+> = ({ feedbackKind }) => {
   const { t } = useTranslation();
-  const feedbackKind = classifyDesktopPresenceError(error);
 
   return (
     <div
@@ -37,11 +36,9 @@ export const DesktopPresenceFeedback: React.FC<
       className="px-4 pb-2"
     >
       <Alert variant="error" contained>
-        {feedbackKind === "invalid-combination"
+        {feedbackKind === "invalidCombination"
           ? t("settings.advanced.desktopPresence.invalidCombination")
-          : t("settings.advanced.desktopPresence.operationError", {
-              error,
-            })}
+          : t("settings.advanced.desktopPresence.operationError")}
       </Alert>
     </div>
   );
@@ -53,7 +50,7 @@ export const DesktopPresenceSettings: React.FC<
   const { t } = useTranslation();
   const osType = useOsType();
   const view = resolveDesktopPresenceView(osType);
-  const error = useSettingsStore((state) => state.desktopPresenceError);
+  const feedbackKind = useSettingsStore((state) => state.desktopPresenceError);
   const clearError = useSettingsStore(
     (state) => state.clearDesktopPresenceError,
   );
@@ -66,27 +63,21 @@ export const DesktopPresenceSettings: React.FC<
     switch (control) {
       case "menuBar":
         return (
-          <ShowTrayIcon
-            key={control}
-            descriptionMode={descriptionMode}
-            grouped={grouped}
-          />
+          <div key={control} data-desktop-presence-control={control}>
+            <ShowTrayIcon descriptionMode={descriptionMode} grouped={grouped} />
+          </div>
         );
       case "dock":
         return (
-          <ShowInDock
-            key={control}
-            descriptionMode={descriptionMode}
-            grouped={grouped}
-          />
+          <div key={control} data-desktop-presence-control={control}>
+            <ShowInDock descriptionMode={descriptionMode} grouped={grouped} />
+          </div>
         );
       case "tray":
         return (
-          <ShowTrayIcon
-            key={control}
-            descriptionMode={descriptionMode}
-            grouped={grouped}
-          />
+          <div key={control} data-desktop-presence-control={control}>
+            <ShowTrayIcon descriptionMode={descriptionMode} grouped={grouped} />
+          </div>
         );
     }
   });
@@ -95,7 +86,9 @@ export const DesktopPresenceSettings: React.FC<
     return <>{controls}</>;
   }
 
-  const groupAttributes = getDesktopPresenceGroupAttributes(error);
+  const groupAttributes = getDesktopPresenceGroupAttributes(
+    feedbackKind !== null,
+  );
 
   return (
     <div
@@ -104,7 +97,7 @@ export const DesktopPresenceSettings: React.FC<
       aria-describedby={groupAttributes.ariaDescribedBy}
     >
       {controls}
-      {error && <DesktopPresenceFeedback error={error} />}
+      {feedbackKind && <DesktopPresenceFeedback feedbackKind={feedbackKind} />}
     </div>
   );
 };

@@ -318,7 +318,7 @@
       },
       "desktopPresence": {
         "invalidCombination": "يجب أن يظل OpenFlow متاحًا من شريط القوائم أو Dock. فعّل الخيار الآخر أولًا.",
-        "operationError": "تعذّر تحديث الظهور على سطح المكتب: {{error}}"
+        "operationError": "تعذّر تحديث الظهور على سطح المكتب."
       },
       "overlay": {
         "style": {

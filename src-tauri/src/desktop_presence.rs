@@ -10,14 +10,49 @@ use std::sync::Mutex;
 
 use tauri::AppHandle;
 
-pub(crate) const INVALID_DESKTOP_PRESENCE_ERROR: &str =
+const INVALID_DESKTOP_PRESENCE_ERROR: &str =
     "OpenFlow must remain available from either the menu bar or Dock. Turn on the other option first.";
 
-fn validate_preferences(show_menu_bar: bool, show_dock: bool) -> Result<(), String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum DesktopPresenceErrorKind {
+    InvalidCombination,
+    OperationFailure,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub(crate) struct DesktopPresenceError {
+    pub(crate) kind: DesktopPresenceErrorKind,
+    pub(crate) message: String,
+}
+
+impl DesktopPresenceError {
+    fn invalid_combination() -> Self {
+        Self {
+            kind: DesktopPresenceErrorKind::InvalidCombination,
+            message: INVALID_DESKTOP_PRESENCE_ERROR.to_string(),
+        }
+    }
+
+    pub(crate) fn operation_failure(message: impl Into<String>) -> Self {
+        Self {
+            kind: DesktopPresenceErrorKind::OperationFailure,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for DesktopPresenceError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+fn validate_preferences(show_menu_bar: bool, show_dock: bool) -> Result<(), DesktopPresenceError> {
     if show_menu_bar || show_dock {
         Ok(())
     } else {
-        Err(INVALID_DESKTOP_PRESENCE_ERROR.to_string())
+        Err(DesktopPresenceError::invalid_combination())
     }
 }
 
@@ -207,11 +242,11 @@ impl DesktopPresenceAuthority {
         &mut self,
         show_menu_bar: bool,
         show_dock: bool,
-    ) -> Result<ReconcileResult, String> {
+    ) -> Result<ReconcileResult, DesktopPresenceError> {
         validate_preferences(show_menu_bar, show_dock)?;
         let result = self.apply_validated_preferences(show_menu_bar, show_dock);
         match result.first_rejection() {
-            Some(error) => Err(error.to_string()),
+            Some(error) => Err(DesktopPresenceError::operation_failure(error)),
             None => Ok(result),
         }
     }
@@ -304,8 +339,13 @@ impl DesktopPresenceAuthority {
             }
         } else {
             // Regular must be accepted before removing the menu-bar item.
-            let regular_result =
-                self.ensure_activation_policy(ActivationPolicy::Regular, &mut operations, false);
+            let removing_menu_bar =
+                !preferred.menu_bar && self.state.accepted_menu_bar != Some(false);
+            let regular_result = self.ensure_activation_policy(
+                ActivationPolicy::Regular,
+                &mut operations,
+                removing_menu_bar,
+            );
             if preferred.menu_bar || regular_result.is_ok() {
                 if let Err(failure) = self.ensure_menu_bar(preferred.menu_bar, &mut operations) {
                     if preferred.menu_bar {
@@ -556,13 +596,13 @@ pub(crate) fn update_preferences(
     app: &AppHandle,
     show_menu_bar: bool,
     show_dock: bool,
-) -> Result<ReconcileResult, String> {
+) -> Result<ReconcileResult, DesktopPresenceError> {
     use tauri::Manager;
 
     let authority = app.state::<Mutex<DesktopPresenceAuthority>>();
-    let mut authority = authority
-        .lock()
-        .map_err(|_| "desktop presence authority lock poisoned".to_string())?;
+    let mut authority = authority.lock().map_err(|_| {
+        DesktopPresenceError::operation_failure("desktop presence authority lock poisoned")
+    })?;
 
     validate_preferences(show_menu_bar, show_dock)?;
 
@@ -573,7 +613,7 @@ pub(crate) fn update_preferences(
 
     let result = authority.apply_validated_preferences(show_menu_bar, show_dock);
     match result.first_rejection() {
-        Some(error) => Err(error.to_string()),
+        Some(error) => Err(DesktopPresenceError::operation_failure(error)),
         None => Ok(result),
     }
 }
@@ -964,7 +1004,7 @@ mod tests {
 
         let result = authority.update_preferences(false, false);
 
-        assert_eq!(result, Err(INVALID_DESKTOP_PRESENCE_ERROR.to_string()));
+        assert_eq!(result, Err(DesktopPresenceError::invalid_combination()));
         let after = authority.reconcile(PresenceIntent::Reapply);
         assert_eq!(after.requested, before.requested);
         assert!(after.operations.is_empty());
@@ -988,7 +1028,13 @@ mod tests {
                 ],
             ),
             ((true, true), vec![Operation::MenuBarVisibility(true)]),
-            ((false, true), vec![Operation::MenuBarVisibility(false)]),
+            (
+                (false, true),
+                vec![
+                    Operation::ActivationPolicy(ActivationPolicy::Regular),
+                    Operation::MenuBarVisibility(false),
+                ],
+            ),
             (
                 (true, false),
                 vec![
@@ -1104,10 +1150,16 @@ mod tests {
 
         assert_eq!(
             result.operations,
-            vec![OperationResult {
-                operation: Operation::MenuBarVisibility(false),
-                outcome: OperationOutcome::Rejected("menu-bar operation rejected".to_string()),
-            }]
+            vec![
+                OperationResult {
+                    operation: Operation::ActivationPolicy(ActivationPolicy::Regular),
+                    outcome: OperationOutcome::Accepted,
+                },
+                OperationResult {
+                    operation: Operation::MenuBarVisibility(false),
+                    outcome: OperationOutcome::Rejected("menu-bar operation rejected".to_string()),
+                },
+            ]
         );
         assert_eq!(result.active_fallback, Some(RuntimeFallback::MenuBar));
         assert!(result.safe_reopening_affordance);
@@ -1353,7 +1405,9 @@ mod tests {
 
         assert_eq!(
             result,
-            Err("activation-policy operation rejected".to_string())
+            Err(DesktopPresenceError::operation_failure(
+                "activation-policy operation rejected"
+            ))
         );
         assert_eq!(authority.preferences(), (true, false));
     }
