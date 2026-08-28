@@ -1469,7 +1469,21 @@ pub fn change_show_tray_icon_setting(app: AppHandle, enabled: bool) -> Result<()
     settings.show_tray_icon = enabled;
     settings::write_settings(&app, settings);
 
-    // Apply change immediately
+    // Apply the change immediately. On macOS the desktop-presence authority
+    // owns both menu-bar visibility and activation policy; other platforms
+    // retain their existing tray-only behavior.
+    #[cfg(target_os = "macos")]
+    {
+        let result = crate::desktop_presence::reconcile(
+            &app,
+            crate::desktop_presence::PresenceIntent::MenuBarPreferenceChanged(enabled),
+        )?;
+        if let Some(error) = result.first_rejection() {
+            return Err(error.to_string());
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
     tray::set_tray_visibility(&app, enabled);
 
     Ok(())

@@ -1,0 +1,632 @@
+//! The macOS desktop-presence authority.
+//!
+//! This module owns the intent-level reconciliation of the menu-bar item and
+//! activation policy.  Tauri calls live in the private production adapter so
+//! the state machine can be tested without constructing a Tauri application.
+//! A successful adapter call means that Tauri accepted the command; it does
+//! not claim that AppKit has visibly completed the requested change.
+
+use std::sync::Mutex;
+
+use tauri::AppHandle;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActivationPolicy {
+    Regular,
+    Accessory,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ResolvedPresence {
+    /// Whether the authority requested that the menu-bar item be visible.
+    pub(crate) menu_bar: bool,
+    /// Whether the authority requested Dock presence.
+    pub(crate) dock: bool,
+    /// The activation policy required by the requested presence.
+    pub(crate) activation_policy: ActivationPolicy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RuntimeFallback {
+    /// A runtime constraint or failed menu-bar operation requires the Dock as
+    /// the reopening affordance. Persisted preferences are not changed.
+    Dock,
+    /// A failed Regular-policy request requires retaining the menu-bar item.
+    MenuBar,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Operation {
+    MenuBarVisibility(bool),
+    ActivationPolicy(ActivationPolicy),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OperationOutcome {
+    Accepted,
+    Rejected(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OperationResult {
+    pub(crate) operation: Operation,
+    pub(crate) outcome: OperationOutcome,
+}
+
+/// A reconciliation result describes requested presence and immediate command
+/// outcomes only. It deliberately does not claim visual verification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReconcileResult {
+    pub(crate) requested: ResolvedPresence,
+    pub(crate) operations: Vec<OperationResult>,
+    pub(crate) active_fallback: Option<RuntimeFallback>,
+    pub(crate) safe_reopening_affordance: bool,
+}
+
+impl ReconcileResult {
+    pub(crate) fn first_rejection(&self) -> Option<&str> {
+        self.operations
+            .iter()
+            .find_map(|operation| match &operation.outcome {
+                OperationOutcome::Rejected(error) => Some(error.as_str()),
+                OperationOutcome::Accepted => None,
+            })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StartupIntent {
+    pub(crate) show_menu_bar: bool,
+    pub(crate) start_hidden: bool,
+    pub(crate) force_show: bool,
+    pub(crate) no_tray: bool,
+}
+
+/// Callers describe lifecycle and preference intent. They never select an
+/// activation policy directly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PresenceIntent {
+    Startup(StartupIntent),
+    SettingsShown,
+    SettingsHidden,
+    MenuBarPreferenceChanged(bool),
+    Reapply,
+}
+
+#[derive(Debug)]
+struct ManagedState {
+    show_menu_bar: bool,
+    no_tray: bool,
+    settings_window_visible: bool,
+    accepted_menu_bar: Option<bool>,
+    accepted_activation_policy: Option<ActivationPolicy>,
+    last_requested: Option<ResolvedPresence>,
+    active_fallback: Option<RuntimeFallback>,
+}
+
+impl Default for ManagedState {
+    fn default() -> Self {
+        Self {
+            show_menu_bar: true,
+            no_tray: false,
+            settings_window_visible: false,
+            accepted_menu_bar: None,
+            accepted_activation_policy: None,
+            last_requested: None,
+            active_fallback: None,
+        }
+    }
+}
+
+/// Private adapter seam around Tauri's menu-bar and activation-policy calls.
+trait PlatformAdapter: Send {
+    fn set_menu_bar_visible(&mut self, visible: bool) -> Result<(), String>;
+    fn set_activation_policy(&mut self, policy: ActivationPolicy) -> Result<(), String>;
+}
+
+pub(crate) struct DesktopPresenceAuthority {
+    adapter: Box<dyn PlatformAdapter>,
+    state: ManagedState,
+}
+
+impl DesktopPresenceAuthority {
+    fn new(adapter: Box<dyn PlatformAdapter>) -> Self {
+        Self {
+            adapter,
+            state: ManagedState::default(),
+        }
+    }
+
+    fn reconcile(&mut self, intent: PresenceIntent) -> ReconcileResult {
+        match intent {
+            PresenceIntent::Startup(startup) => {
+                self.state.show_menu_bar = startup.show_menu_bar;
+                self.state.no_tray = startup.no_tray;
+
+                // A hidden launch is valid only while a menu-bar reopening
+                // affordance exists. --no-tray and a disabled menu bar must
+                // show Settings so the Dock remains available.
+                let tray_available = startup.show_menu_bar && !startup.no_tray;
+                self.state.settings_window_visible =
+                    startup.force_show || !startup.start_hidden || !tray_available;
+            }
+            PresenceIntent::SettingsShown => {
+                self.state.settings_window_visible = true;
+            }
+            PresenceIntent::SettingsHidden => {
+                self.state.settings_window_visible = false;
+            }
+            PresenceIntent::MenuBarPreferenceChanged(enabled) => {
+                self.state.show_menu_bar = enabled;
+            }
+            PresenceIntent::Reapply => {}
+        }
+
+        self.reconcile_resolved()
+    }
+
+    fn reconcile_resolved(&mut self) -> ReconcileResult {
+        let menu_bar = self.state.show_menu_bar && !self.state.no_tray;
+        // Existing OpenFlow behavior uses Accessory while Settings is hidden
+        // behind a menu-bar item, and Regular while the window is shown or the
+        // menu bar is unavailable. This is the behavior later presence modes
+        // will extend without making callers choose policies themselves.
+        let dock = !menu_bar || self.state.settings_window_visible;
+        let activation_policy = if dock {
+            ActivationPolicy::Regular
+        } else {
+            ActivationPolicy::Accessory
+        };
+        let requested = ResolvedPresence {
+            menu_bar,
+            dock,
+            activation_policy,
+        };
+
+        self.state.last_requested = Some(requested);
+        self.state.active_fallback = if self.state.no_tray {
+            Some(RuntimeFallback::Dock)
+        } else {
+            None
+        };
+
+        let mut operations = Vec::new();
+
+        if activation_policy == ActivationPolicy::Accessory {
+            // Menu-bar-only mode must establish the item before requesting
+            // Accessory, otherwise an immediate failure could leave no way to
+            // reopen Settings.
+            if !self.ensure_menu_bar(true, &mut operations) {
+                self.state.active_fallback = Some(RuntimeFallback::Dock);
+                // A failed menu-bar show must not be followed by Accessory.
+                // Request Regular as the best-effort Dock fallback.
+                let _ =
+                    self.ensure_activation_policy(ActivationPolicy::Regular, &mut operations, true);
+            } else if !self.ensure_activation_policy(
+                ActivationPolicy::Accessory,
+                &mut operations,
+                false,
+            ) {
+                // The menu-bar item was accepted, so retaining it is the safe
+                // fallback when Accessory is rejected.
+                self.state.active_fallback = Some(RuntimeFallback::MenuBar);
+            }
+        } else {
+            // Regular must be accepted before removing the menu-bar item.
+            let regular_accepted =
+                self.ensure_activation_policy(ActivationPolicy::Regular, &mut operations, false);
+            if requested.menu_bar || regular_accepted {
+                if !self.ensure_menu_bar(requested.menu_bar, &mut operations) {
+                    if !requested.menu_bar {
+                        // An extra visible menu-bar item is safe; keep the
+                        // Dock fallback and retry on a later reconciliation.
+                        self.state.active_fallback = Some(RuntimeFallback::MenuBar);
+                    }
+                }
+            } else {
+                // Do not remove the menu-bar item after an immediate Regular
+                // failure: it is the only known reopening affordance.
+                self.state.active_fallback = Some(RuntimeFallback::MenuBar);
+            }
+        }
+
+        ReconcileResult {
+            requested,
+            operations,
+            active_fallback: self.state.active_fallback,
+            safe_reopening_affordance: self.safe_reopening_affordance(),
+        }
+    }
+
+    fn ensure_menu_bar(&mut self, visible: bool, operations: &mut Vec<OperationResult>) -> bool {
+        if self.state.accepted_menu_bar == Some(visible) {
+            return true;
+        }
+
+        let operation = Operation::MenuBarVisibility(visible);
+        match self.adapter.set_menu_bar_visible(visible) {
+            Ok(()) => {
+                self.state.accepted_menu_bar = Some(visible);
+                operations.push(OperationResult {
+                    operation,
+                    outcome: OperationOutcome::Accepted,
+                });
+                true
+            }
+            Err(error) => {
+                operations.push(OperationResult {
+                    operation,
+                    outcome: OperationOutcome::Rejected(error),
+                });
+                false
+            }
+        }
+    }
+
+    fn ensure_activation_policy(
+        &mut self,
+        policy: ActivationPolicy,
+        operations: &mut Vec<OperationResult>,
+        force: bool,
+    ) -> bool {
+        if !force && self.state.accepted_activation_policy == Some(policy) {
+            return true;
+        }
+
+        let operation = Operation::ActivationPolicy(policy);
+        match self.adapter.set_activation_policy(policy) {
+            Ok(()) => {
+                self.state.accepted_activation_policy = Some(policy);
+                operations.push(OperationResult {
+                    operation,
+                    outcome: OperationOutcome::Accepted,
+                });
+                true
+            }
+            Err(error) => {
+                operations.push(OperationResult {
+                    operation,
+                    outcome: OperationOutcome::Rejected(error),
+                });
+                false
+            }
+        }
+    }
+
+    fn safe_reopening_affordance(&self) -> bool {
+        self.state.accepted_menu_bar == Some(true)
+            || self.state.accepted_activation_policy == Some(ActivationPolicy::Regular)
+    }
+}
+
+#[cfg(target_os = "macos")]
+struct TauriPlatformAdapter {
+    app: AppHandle,
+}
+
+#[cfg(target_os = "macos")]
+impl PlatformAdapter for TauriPlatformAdapter {
+    fn set_menu_bar_visible(&mut self, visible: bool) -> Result<(), String> {
+        use tauri::tray::TrayIcon;
+        use tauri::Manager;
+
+        self.app
+            .state::<TrayIcon>()
+            .set_visible(visible)
+            .map_err(|error| error.to_string())
+    }
+
+    fn set_activation_policy(&mut self, policy: ActivationPolicy) -> Result<(), String> {
+        let policy = match policy {
+            ActivationPolicy::Regular => tauri::ActivationPolicy::Regular,
+            ActivationPolicy::Accessory => tauri::ActivationPolicy::Accessory,
+        };
+        self.app
+            .set_activation_policy(policy)
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Install the production authority after the tray item has been constructed.
+#[cfg(target_os = "macos")]
+pub(crate) fn install(app: &AppHandle) {
+    use tauri::Manager;
+
+    app.manage(Mutex::new(DesktopPresenceAuthority::new(Box::new(
+        TauriPlatformAdapter { app: app.clone() },
+    ))));
+}
+
+/// Reconcile a lifecycle or preference intent through the managed authority.
+#[cfg(target_os = "macos")]
+pub(crate) fn reconcile(
+    app: &AppHandle,
+    intent: PresenceIntent,
+) -> Result<ReconcileResult, String> {
+    use tauri::Manager;
+
+    let authority = app.state::<Mutex<DesktopPresenceAuthority>>();
+    authority
+        .lock()
+        .map_err(|_| "desktop presence authority lock poisoned".to_string())
+        .map(|mut authority| authority.reconcile(intent))
+}
+
+/// Reconcile a lifecycle intent and log immediate failures for callers whose
+/// lifecycle operation cannot return an application error. The result still
+/// records command acceptance versus rejection; neither path claims visual
+/// verification.
+#[cfg(target_os = "macos")]
+pub(crate) fn reconcile_and_log(app: &AppHandle, intent: PresenceIntent) {
+    match reconcile(app, intent) {
+        Ok(result) => {
+            if let Some(error) = result.first_rejection() {
+                log::error!("Failed to reconcile desktop presence: {}", error);
+            }
+        }
+        Err(error) => log::error!("Failed to reconcile desktop presence: {}", error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct TestAdapter {
+        operations: Vec<Operation>,
+        reject_activation: bool,
+        reject_menu_bar: bool,
+    }
+
+    impl PlatformAdapter for TestAdapter {
+        fn set_menu_bar_visible(&mut self, visible: bool) -> Result<(), String> {
+            let operation = Operation::MenuBarVisibility(visible);
+            self.operations.push(operation);
+            if self.reject_menu_bar {
+                Err("menu-bar operation rejected".to_string())
+            } else {
+                Ok(())
+            }
+        }
+
+        fn set_activation_policy(&mut self, policy: ActivationPolicy) -> Result<(), String> {
+            let operation = Operation::ActivationPolicy(policy);
+            self.operations.push(operation);
+            if self.reject_activation {
+                Err("activation-policy operation rejected".to_string())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn startup(start_hidden: bool) -> PresenceIntent {
+        PresenceIntent::Startup(StartupIntent {
+            show_menu_bar: true,
+            start_hidden,
+            force_show: false,
+            no_tray: false,
+        })
+    }
+
+    #[test]
+    fn normal_startup_requests_menu_bar_and_dock() {
+        let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter::default()));
+
+        let result = authority.reconcile(startup(false));
+
+        assert_eq!(
+            result.requested,
+            ResolvedPresence {
+                menu_bar: true,
+                dock: true,
+                activation_policy: ActivationPolicy::Regular,
+            }
+        );
+        assert_eq!(
+            result.operations,
+            vec![
+                OperationResult {
+                    operation: Operation::ActivationPolicy(ActivationPolicy::Regular),
+                    outcome: OperationOutcome::Accepted,
+                },
+                OperationResult {
+                    operation: Operation::MenuBarVisibility(true),
+                    outcome: OperationOutcome::Accepted,
+                },
+            ]
+        );
+        assert!(result.safe_reopening_affordance);
+    }
+
+    #[test]
+    fn hidden_startup_with_menu_bar_requests_accessory_without_dock() {
+        let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter::default()));
+
+        let result = authority.reconcile(startup(true));
+
+        assert_eq!(
+            result.requested,
+            ResolvedPresence {
+                menu_bar: true,
+                dock: false,
+                activation_policy: ActivationPolicy::Accessory,
+            }
+        );
+        assert_eq!(
+            result.operations,
+            vec![
+                OperationResult {
+                    operation: Operation::MenuBarVisibility(true),
+                    outcome: OperationOutcome::Accepted,
+                },
+                OperationResult {
+                    operation: Operation::ActivationPolicy(ActivationPolicy::Accessory),
+                    outcome: OperationOutcome::Accepted,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn settings_lifecycle_reuses_menu_bar_while_switching_dock_presence() {
+        let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter::default()));
+
+        let hidden = authority.reconcile(startup(true));
+        assert_eq!(
+            hidden.operations,
+            vec![
+                OperationResult {
+                    operation: Operation::MenuBarVisibility(true),
+                    outcome: OperationOutcome::Accepted,
+                },
+                OperationResult {
+                    operation: Operation::ActivationPolicy(ActivationPolicy::Accessory),
+                    outcome: OperationOutcome::Accepted,
+                },
+            ]
+        );
+
+        let shown = authority.reconcile(PresenceIntent::SettingsShown);
+        assert_eq!(
+            shown.requested,
+            ResolvedPresence {
+                menu_bar: true,
+                dock: true,
+                activation_policy: ActivationPolicy::Regular,
+            }
+        );
+        assert_eq!(
+            shown.operations,
+            vec![OperationResult {
+                operation: Operation::ActivationPolicy(ActivationPolicy::Regular),
+                outcome: OperationOutcome::Accepted,
+            }]
+        );
+
+        let hidden_again = authority.reconcile(PresenceIntent::SettingsHidden);
+        assert_eq!(
+            hidden_again.requested,
+            ResolvedPresence {
+                menu_bar: true,
+                dock: false,
+                activation_policy: ActivationPolicy::Accessory,
+            }
+        );
+        assert_eq!(
+            hidden_again.operations,
+            vec![OperationResult {
+                operation: Operation::ActivationPolicy(ActivationPolicy::Accessory),
+                outcome: OperationOutcome::Accepted,
+            }]
+        );
+    }
+
+    #[test]
+    fn repeated_intent_is_idempotent() {
+        let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter::default()));
+
+        let first = authority.reconcile(startup(false));
+        let second = authority.reconcile(PresenceIntent::Reapply);
+
+        assert_eq!(first.operations.len(), 2);
+        assert!(second.operations.is_empty());
+        assert_eq!(second.requested, first.requested);
+    }
+
+    #[test]
+    fn regular_policy_is_requested_before_menu_bar_removal() {
+        let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter::default()));
+
+        authority.reconcile(startup(true));
+        let result = authority.reconcile(PresenceIntent::MenuBarPreferenceChanged(false));
+
+        assert_eq!(
+            result.operations,
+            vec![
+                OperationResult {
+                    operation: Operation::ActivationPolicy(ActivationPolicy::Regular),
+                    outcome: OperationOutcome::Accepted,
+                },
+                OperationResult {
+                    operation: Operation::MenuBarVisibility(false),
+                    outcome: OperationOutcome::Accepted,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn rejected_regular_policy_preserves_menu_bar() {
+        let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter {
+            reject_activation: true,
+            ..TestAdapter::default()
+        }));
+
+        authority.reconcile(startup(true));
+        let result = authority.reconcile(PresenceIntent::MenuBarPreferenceChanged(false));
+
+        assert_eq!(
+            result.operations,
+            vec![OperationResult {
+                operation: Operation::ActivationPolicy(ActivationPolicy::Regular),
+                outcome: OperationOutcome::Rejected(
+                    "activation-policy operation rejected".to_string(),
+                ),
+            }]
+        );
+        assert_eq!(result.active_fallback, Some(RuntimeFallback::MenuBar));
+        assert!(result.safe_reopening_affordance);
+        assert!(result.first_rejection().is_some());
+    }
+
+    #[test]
+    fn rejected_menu_bar_show_requests_regular_fallback_and_skips_accessory() {
+        let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter {
+            reject_menu_bar: true,
+            ..TestAdapter::default()
+        }));
+
+        let result = authority.reconcile(startup(true));
+
+        assert_eq!(
+            result.operations,
+            vec![
+                OperationResult {
+                    operation: Operation::MenuBarVisibility(true),
+                    outcome: OperationOutcome::Rejected("menu-bar operation rejected".to_string()),
+                },
+                OperationResult {
+                    operation: Operation::ActivationPolicy(ActivationPolicy::Regular),
+                    outcome: OperationOutcome::Accepted,
+                },
+            ]
+        );
+        assert_eq!(result.active_fallback, Some(RuntimeFallback::Dock));
+        assert!(result.safe_reopening_affordance);
+        assert!(
+            !result.operations.iter().any(|operation| operation.operation
+                == Operation::ActivationPolicy(ActivationPolicy::Accessory))
+        );
+    }
+
+    #[test]
+    fn no_tray_forces_dock_and_shows_settings_even_when_start_hidden() {
+        let mut authority = DesktopPresenceAuthority::new(Box::new(TestAdapter::default()));
+
+        let result = authority.reconcile(PresenceIntent::Startup(StartupIntent {
+            show_menu_bar: true,
+            start_hidden: true,
+            force_show: false,
+            no_tray: true,
+        }));
+
+        assert_eq!(
+            result.requested.activation_policy,
+            ActivationPolicy::Regular
+        );
+        assert_eq!(result.active_fallback, Some(RuntimeFallback::Dock));
+        assert!(result.safe_reopening_affordance);
+    }
+}

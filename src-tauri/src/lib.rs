@@ -10,6 +10,7 @@ mod catalog;
 pub mod cli;
 mod clipboard;
 mod commands;
+mod desktop_presence;
 mod helpers;
 mod input;
 mod keychain;
@@ -114,11 +115,7 @@ fn show_main_window(app: &AppHandle) {
             log::error!("Failed to focus webview window: {}", e);
         }
         #[cfg(target_os = "macos")]
-        {
-            if let Err(e) = app.set_activation_policy(tauri::ActivationPolicy::Regular) {
-                log::error!("Failed to set activation policy to Regular: {}", e);
-            }
-        }
+        desktop_presence::reconcile_and_log(app, desktop_presence::PresenceIntent::SettingsShown);
         return;
     }
 
@@ -307,13 +304,23 @@ fn initialize_core_logic(app_handle: &AppHandle) {
         .unwrap();
     app_handle.manage(tray);
 
+    // macOS menu-bar visibility and activation policy are owned by the
+    // desktop-presence authority. The non-macOS path retains its existing
+    // tray-only behavior below.
+    #[cfg(target_os = "macos")]
+    desktop_presence::install(app_handle);
+
     // Initialize tray menu with idle state
     utils::update_tray_menu(app_handle, &utils::TrayIconState::Idle, None);
 
-    // Apply show_tray_icon setting
-    let settings = settings::get_settings(app_handle);
-    if !settings.show_tray_icon {
-        tray::set_tray_visibility(app_handle, false);
+    // Apply show_tray_icon setting on platforms where tray visibility remains
+    // an independent concern. macOS routes this through desktop_presence.
+    #[cfg(not(target_os = "macos"))]
+    {
+        let settings = settings::get_settings(app_handle);
+        if !settings.show_tray_icon {
+            tray::set_tray_visibility(app_handle, false);
+        }
     }
 
     // Refresh tray menu when model state changes
@@ -981,7 +988,10 @@ pub fn run(cli_args: CliArgs) {
                 let _ = crate::managers::transcription::get_available_accelerators();
             });
 
-            // Hide tray icon if --no-tray was passed
+            // Hide tray icon if --no-tray was passed on platforms where tray
+            // visibility is independent. macOS handles this in startup
+            // reconciliation, including the Dock fallback.
+            #[cfg(not(target_os = "macos"))]
             if cli_args.no_tray {
                 tray::set_tray_visibility(&app_handle, false);
             }
@@ -995,11 +1005,23 @@ pub fn run(cli_args: CliArgs) {
             // If start_hidden but tray is disabled, we must show the window
             // anyway. Without a tray icon, the dock is the only way back in.
             let tray_available = settings.show_tray_icon && !cli_args.no_tray;
+
+            #[cfg(target_os = "macos")]
+            desktop_presence::reconcile_and_log(
+                &app_handle,
+                desktop_presence::PresenceIntent::Startup(desktop_presence::StartupIntent {
+                    show_menu_bar: settings.show_tray_icon,
+                    start_hidden: should_hide,
+                    force_show: should_force_show,
+                    no_tray: cli_args.no_tray,
+                }),
+            );
+
             if should_force_show || !should_hide || !tray_available {
                 show_main_window(&app_handle);
             } else {
-                #[cfg(target_os = "macos")]
-                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                // The macOS authority has already requested the hidden-launch
+                // presence. Non-macOS behavior intentionally remains unchanged.
             }
 
             Ok(())
@@ -1010,21 +1032,10 @@ pub fn run(cli_args: CliArgs) {
                 let _res = window.hide();
 
                 #[cfg(target_os = "macos")]
-                {
-                    let settings = get_settings(window.app_handle());
-                    let tray_visible =
-                        settings.show_tray_icon && !window.app_handle().state::<CliArgs>().no_tray;
-                    if tray_visible {
-                        // Tray is available: hide the dock icon, app lives in the tray
-                        let res = window
-                            .app_handle()
-                            .set_activation_policy(tauri::ActivationPolicy::Accessory);
-                        if let Err(e) = res {
-                            log::error!("Failed to set activation policy: {}", e);
-                        }
-                    }
-                    // No tray: keep the dock icon visible so the user can reopen
-                }
+                desktop_presence::reconcile_and_log(
+                    window.app_handle(),
+                    desktop_presence::PresenceIntent::SettingsHidden,
+                );
             }
             tauri::WindowEvent::ThemeChanged(theme) => {
                 log::info!("Theme changed to: {:?}", theme);
