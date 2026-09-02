@@ -14,7 +14,9 @@ export const ShowInDock: React.FC<ShowInDockProps> = React.memo(
     const showInDock = useSettingsStore(
       (state) => state.settings?.show_in_dock ?? true,
     );
-    const isUpdating = useSettingsStore((state) => state.isUpdatingKey);
+    const isUpdating = useSettingsStore(
+      (state) => state.isUpdating.show_in_dock ?? false,
+    );
     const updateDesktopPresenceSetting = useSettingsStore(
       (state) => state.updateDesktopPresenceSetting,
     );
@@ -25,7 +27,7 @@ export const ShowInDock: React.FC<ShowInDockProps> = React.memo(
         onChange={(enabled) =>
           void updateDesktopPresenceSetting("show_in_dock", enabled)
         }
-        isUpdating={isUpdating("show_in_dock")}
+        isUpdating={isUpdating}
         label={t("settings.advanced.showInDock.label")}
         description={t("settings.advanced.showInDock.description")}
         descriptionMode={descriptionMode}

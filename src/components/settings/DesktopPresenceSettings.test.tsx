@@ -75,6 +75,7 @@ describe("DesktopPresenceSettings group", () => {
         show_tray_icon: showMenuBar,
         show_in_dock: showDock,
       } as Settings,
+      isLoading: false,
       isUpdating,
       desktopPresenceError: null,
     });
@@ -116,19 +117,13 @@ describe("DesktopPresenceSettings group", () => {
     currentOsType = "macos";
     setPresenceState(true, true, { show_in_dock: true });
 
-    const markup = renderToStaticMarkup(<DesktopPresenceSettings />);
-    const menuBarMarkup = markup.slice(
-      markup.indexOf('data-desktop-presence-control="menuBar"'),
-      markup.indexOf('data-desktop-presence-control="dock"'),
-    );
-    const dockMarkup = markup.slice(
-      markup.indexOf('data-desktop-presence-control="dock"'),
-    );
-    const menuBarInput = menuBarMarkup.match(/<input[^>]+>/)?.[0] ?? "";
-    const dockInput = dockMarkup.match(/<input[^>]+>/)?.[0] ?? "";
+    const renderer = create(<DesktopPresenceSettings />);
+    const inputs = renderer.root.findAllByType("input");
 
-    expect(menuBarInput.includes("disabled")).toEqual(false);
-    expect(dockInput.includes("disabled")).toEqual(true);
+    expect(inputs[0].props.disabled).toEqual(false);
+    expect(inputs[1].props.disabled).toEqual(true);
+
+    act(() => renderer.unmount());
   });
 
   test("submits a valid control change as one complete preference pair", async () => {
@@ -151,6 +146,59 @@ describe("DesktopPresenceSettings group", () => {
 
     expect(calls).toEqual([[true, true]]);
     expect(useSettingsStore.getState().settings?.show_in_dock).toEqual(true);
+    act(() => renderer.unmount());
+    commands.changeDesktopPresenceSettings = defaultChange;
+  });
+
+  test("disables Dock and shows a spinner while its update is pending", async () => {
+    currentOsType = "macos";
+    setPresenceState(true, false);
+    const defaultChange = commands.changeDesktopPresenceSettings;
+    let releaseChange!: () => void;
+    const pendingChange = new Promise<{ status: "ok"; data: null }>(
+      (resolve) => {
+        releaseChange = () => resolve({ status: "ok", data: null });
+      },
+    );
+    commands.changeDesktopPresenceSettings = async () => pendingChange;
+
+    const renderer = create(<DesktopPresenceSettings />);
+    const inputs = renderer.root.findAllByType("input");
+
+    await act(async () => {
+      inputs[1].props.onChange({ target: { checked: true } });
+      await Promise.resolve();
+    });
+
+    expect(useSettingsStore.getState().isUpdating.show_in_dock).toEqual(true);
+    expect(renderer.root.findAllByType("input")[1].props.disabled).toEqual(
+      true,
+    );
+    expect(
+      renderer.root.findAll(
+        (node) =>
+          typeof node.props.className === "string" &&
+          node.props.className.includes("animate-spin"),
+      ),
+    ).toHaveLength(1);
+
+    await act(async () => {
+      releaseChange();
+      await pendingChange;
+    });
+
+    expect(useSettingsStore.getState().isUpdating.show_in_dock).toEqual(false);
+    expect(renderer.root.findAllByType("input")[1].props.disabled).toEqual(
+      false,
+    );
+    expect(
+      renderer.root.findAll(
+        (node) =>
+          typeof node.props.className === "string" &&
+          node.props.className.includes("animate-spin"),
+      ),
+    ).toHaveLength(0);
+
     act(() => renderer.unmount());
     commands.changeDesktopPresenceSettings = defaultChange;
   });
